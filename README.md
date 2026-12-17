@@ -39,9 +39,23 @@ To update the site later, upload the changed files to the same repository again.
 
 For every game, you get a TCGplayer button and eBay buttons for graded copies (All graded, PSA 10, PSA 9, BGS 9.5, CGC 10, TAG 10), with a **Sold listings** switch.
 
+## Price helper (Riftbound prices and graded eBay prices)
+
+Riftbound prices and graded eBay prices need keys, and keys can't sit in a public website. `worker.js` is a small free Cloudflare Worker that keeps them secret and answers the site.
+
+1. **TCG API key:** sign up at tcgapi-site.pages.dev (free, 100 lookups a day) and create an API key. It's shown only once, so copy it somewhere safe.
+2. **eBay keys:** sign up at developer.ebay.com. Under Application Keysets, create a **Production** keyset. If eBay asks about marketplace account deletion notices, choose the option that you don't keep eBay user data. Copy the **App ID (Client ID)** and the **Cert ID (Client Secret)**.
+3. **Cloudflare:** sign up at dash.cloudflare.com (free). Open **Workers & Pages**, tap **Create**, pick **Worker** and the Hello World start, name it `card-scanner-prices`, then **Deploy**.
+4. Tap **Edit code**, delete what's there, paste everything from `worker.js` in this repository, and tap **Deploy**.
+5. In the worker's **Settings → Variables and Secrets**, add three **Secret** values: `TCGAPI_KEY`, `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET`, then deploy.
+6. Open the worker's address (it ends in `.workers.dev`). It should say `"ok":true,"tcgapi":true,"ebay":true`.
+7. Put that address in `config.js` as `priceHelper`.
+
+If your site lives somewhere other than iky0.github.io, also add a plain variable `ALLOWED_ORIGIN` with your site's address.
+
 ## Limits
 
-- Graded prices aren't shown in the app. No free database gives eBay graded sales to a web page, so the eBay buttons open the live listings instead.
+- Graded prices show only once the price helper is set up, and they're current asking prices. eBay only gives sold prices to partners it approves.
 - TCGplayer no longer gives new developers API keys, so prices come from the free databases above. They update daily or less often.
 - The text reader (Tesseract) downloads about 10 MB the first time and is slower on older phones. Glare, sleeves and foil can stop it reading a card.
 - Non-English cards often won't match.
@@ -50,6 +64,8 @@ For every game, you get a TCGplayer button and eBay buttons for graded copies (A
 
 - `index.html`: the page.
 - `style.css`: the look.
+- `config.js`: the price helper's address.
+- `worker.js`: the price helper, which runs on Cloudflare, not on GitHub.
 - `app.js`: camera, scan loop, results and history.
 - `parse.js`: pulls the name and codes out of the text it reads.
 - `lookup.js`: calls the card databases and builds the TCGplayer and eBay links.

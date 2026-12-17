@@ -354,8 +354,60 @@
     }
   }
 
+  // ---------- Prices from your own price helper (worker.js) ----------
+  const HELPER = String(window.CARDSCAN_CONFIG?.priceHelper || '').replace(/\/+$/, '');
+  const helperCache = new Map();
+  function helperGet(path) {
+    if (!HELPER || !/^https:\/\//.test(HELPER)) return Promise.reject(new Error('No price helper'));
+    if (!helperCache.has(path)) {
+      const p = fetch(HELPER + path).then(r => r.ok ? r.json() : r.json().catch(() => ({})).then(b => { throw new Error(b.error || 'HTTP ' + r.status); }));
+      helperCache.set(path, p);
+      p.catch(() => helperCache.delete(path));
+    }
+    return helperCache.get(path);
+  }
+
+  function loadHelperPrices(c) {
+    if (!HELPER) return;
+    if (c.game === 'Riftbound' && c.tcgId && !(c.prices || []).length && !c._helperTried) {
+      c._helperTried = true;
+      helperGet('/tcg/' + encodeURIComponent(c.tcgId)).then(d => {
+        const prices = (d.prices || []).map(p => ({ label: p.printing || 'Normal', market: p.market ?? p.median ?? null, low: p.low ?? null }));
+        if (!prices.length) return;
+        c.prices = prices;
+        c.priceNote = 'TCGplayer prices via TCG API' + (d.prices[0]?.asOf ? ', as of ' + d.prices[0].asOf : '');
+        if (current === c) show(c, currentList, true);
+      }).catch(() => {});
+    }
+    const box = $('ebayBox');
+    if (!box) return;
+    helperGet('/ebay?q=' + encodeURIComponent(L.ebayQuery(c))).then(d => {
+      if (current !== c || !$('ebayBox')) return;
+      $('ebayBox').innerHTML = renderGraded(d.items || []);
+    }).catch(e => {
+      if (current === c && $('ebayBox')) $('ebayBox').innerHTML = `<p class="note">Couldn’t load graded prices right now (${esc(e.message)}).</p>`;
+    });
+  }
+
+  function renderGraded(items) {
+    if (!items.length) return '<p class="note">No graded copies listed on eBay right now.</p>';
+    const groups = new Map();
+    for (const it of items) {
+      const g = it.grade || 'Other graded';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(it);
+    }
+    const order = g => { const i = GRADES.indexOf(g); return i > 0 ? i : 50 + (g === 'Other graded' ? 50 : 0); };
+    const rows = [...groups.entries()].sort((a, b) => order(a[0]) - order(b[0]) || a[1].length - b[1].length).slice(0, 8).map(([g, list]) => {
+      list.sort((a, b) => a.price - b.price);
+      const mid = list[Math.floor((list.length - 1) / 2)].price;
+      return `<a class="grade" href="${esc(list[0].url)}" target="_blank" rel="noopener"><b>${esc(g)}</b><span>from ${money(list[0].price)}${list.length > 2 ? ' · typical ' + money(mid) : ''} · ${list.length} listed</span></a>`;
+    }).join('');
+    return `<div class="grades">${rows}</div><p class="note">Asking prices on eBay right now, not sold prices. Tap a grade to open its cheapest listing.</p>`;
+  }
+
   // ---------- Result ----------
-  function show(c, list = [c]) {
+  function show(c, list = [c], quiet = false) {
     current = c; currentList = list;
     const sold = !!$('soldToggle')?.checked;
     const img = c.image ? `<img src="${esc(c.image)}" alt="${esc(c.name)}" referrerpolicy="no-referrer">` : (currentThumb ? `<img src="${esc(currentThumb)}" alt="">` : '<img alt="">');
@@ -369,15 +421,18 @@
       ${lastRead ? `<p class="note">I read: ${esc(lastRead)}</p>` : ''}
       <a class="btn alt" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">See listings on TCGplayer</a>
       <h3>Graded copies on eBay</h3>
+      ${HELPER ? '<div id="ebayBox"><p class="note">Loading graded prices…</p></div><p class="note">Or search eBay yourself:</p>' : ''}
       <label class="toggle"><input type="checkbox" id="soldToggle" ${sold ? 'checked' : ''}> Sold listings</label>
       <div class="chips">${GRADES.map(g => `<a href="${esc(L.ebayGraded(c, g, sold))}" target="_blank" rel="noopener">${esc(g || 'All graded')}</a>`).join('')}</div>
       <div class="row"><button class="btn hot" id="nextBtn">Scan next card</button><button class="btn alt" id="wrongBtn">Not this card</button></div>`;
-    $('choices').innerHTML = '';
+    if (!quiet) $('choices').innerHTML = '';
     $('sheet').hidden = false;
-    $('soldToggle').addEventListener('change', () => show(current, currentList));
+    $('soldToggle').addEventListener('change', () => show(current, currentList, true));
     $('nextBtn').addEventListener('click', nextCard);
     $('wrongBtn').addEventListener('click', () => showChoices(currentList.filter(x => x !== current), 'Other matches'));
     document.body.classList.add('has-result');
+    loadHelperPrices(c);
+    if (quiet) { saveHistory(c); return; }
     $('sheet').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
     saveHistory(c);
   }

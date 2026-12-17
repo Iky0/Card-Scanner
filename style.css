@@ -66,3 +66,7 @@ h3{font-size:16px;margin:16px 0 6px}
 @keyframes scan{0%{top:-22%}100%{top:100%}}
 @media (prefers-reduced-motion: reduce){#shot.scanning .scanline{animation:none;top:39%;height:22%}}
 #guideText{position:relative;z-index:1}
+.grades{display:grid;gap:8px;margin:8px 0}
+.grade{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none}
+.grade b{font-weight:700}
+.grade span{color:var(--sky);font-weight:600;text-align:right}

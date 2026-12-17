@@ -158,6 +158,7 @@
       image: https(c.media?.image_url), prices: [],
       priceNote: 'No free price source for Riftbound yet. The TCGplayer button opens its listing.',
       tcgUrl: c.tcgplayer_id ? `https://www.tcgplayer.com/product/${encodeURIComponent(c.tcgplayer_id)}` : tcgSearch(`${c.name} Riftbound`),
+      tcgId: c.tcgplayer_id ? String(c.tcgplayer_id) : null,
       source: 'Riftcodex', id: 'rb:' + (c.id || c.riftbound_id || c.name)
     };
   }
@@ -221,6 +222,9 @@
     return { cards: all.slice(0, 8), confident, errors: safe.errors };
   }
 
+  function ebayQuery(card) {
+    return [card.name, card.set, card.number && card.number !== card.setCode ? card.number : card.setCode, card.game === 'Riftbound' ? 'Riftbound' : ''].filter(Boolean).join(' ');
+  }
   function ebayGraded(card, grade, sold) {
     const base = [card.name, card.set, card.number && card.number !== card.setCode ? card.number : card.setCode, card.game === 'Riftbound' ? 'Riftbound' : ''].filter(Boolean).join(' ');
     let u = 'https://www.ebay.com/sch/183454/i.html?_nkw=' + encodeURIComponent([base, grade].filter(Boolean).join(' ')) + '&LH_ItemCondition=2750';
@@ -228,7 +232,7 @@
     return u;
   }
 
-  const api = { resolve, ebayGraded, tcgSearch, setFetch: f => { fetchFn = f; cache.clear(); }, _internal: { riftboundByCode, riftboundByName, pokemon, magicByName, ygoBySetCode, ygoByName, lorcana, onePiece } };
+  const api = { resolve, ebayGraded, ebayQuery, tcgSearch, setFetch: f => { fetchFn = f; cache.clear(); }, _internal: { riftboundByCode, riftboundByName, pokemon, magicByName, ygoBySetCode, ygoByName, lorcana, onePiece } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CardLookup = api;
 })(typeof window !== 'undefined' ? window : globalThis);
