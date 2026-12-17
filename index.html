@@ -19,6 +19,7 @@
 <div id="app">
   <div id="stage">
     <video id="video" playsinline muted autoplay></video>
+    <div id="flash"></div>
     <div id="guide"><span id="guideText">Starting camera…</span></div>
     <div id="topbar">
       <h1>Card <b>scanner</b></h1>
@@ -28,6 +29,7 @@
         <option value="mtg">Magic</option>
         <option value="ygo">Yu-Gi-Oh!</option>
         <option value="lorcana">Lorcana</option>
+        <option value="riftbound">Riftbound</option>
         <option value="onepiece">One Piece</option>
         <option value="digimon">Digimon</option>
         <option value="other">Other</option>
@@ -41,7 +43,12 @@
   </div>
 
   <div id="controls">
-    <button class="btn alt" id="pauseBtn">Pause</button>
+    <div class="row3">
+      <button class="btn alt" id="pauseBtn">Pause</button>
+      <button class="btn hot" id="snapBtn">Snap now</button>
+      <label class="btn alt" for="photo">Use a photo</label>
+      <input type="file" id="photo" accept="image/*" hidden>
+    </div>
     <form id="searchForm">
       <input type="search" id="q" placeholder="Or type a card name" aria-label="Card name" autocomplete="off">
       <button class="btn alt" aria-label="Search">Search</button>

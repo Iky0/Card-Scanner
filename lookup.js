@@ -148,6 +148,28 @@
     }));
   }
 
+  // ---------- Riftbound (Riftcodex, no prices) ----------
+  const listOf = d => Array.isArray(d) ? d : (d && (d.items || d.data || d.cards || d.results)) || (d && d.name ? [d] : []);
+  function fromRiftcodex(c) {
+    const n = c.collector_number != null ? String(c.collector_number).padStart(3, '0') : '';
+    const setCode = (c.set?.set_id || '').toUpperCase();
+    return {
+      game: 'Riftbound', name: c.name, set: c.set?.label, setCode, number: n, rarity: c.classification?.rarity,
+      image: https(c.media?.image_url), prices: [],
+      priceNote: 'No free price source for Riftbound yet. The TCGplayer button opens its listing.',
+      tcgUrl: c.tcgplayer_id ? `https://www.tcgplayer.com/product/${encodeURIComponent(c.tcgplayer_id)}` : tcgSearch(`${c.name} Riftbound`),
+      source: 'Riftcodex', id: 'rb:' + (c.id || c.riftbound_id || c.name)
+    };
+  }
+  async function riftboundByCode(code) {
+    const d = await getJSON(`https://api.riftcodex.com/cards/riftbound/${encodeURIComponent(code.set + '-' + code.number)}`);
+    return listOf(d).filter(c => c && c.name).map(fromRiftcodex).slice(0, 4);
+  }
+  async function riftboundByName(name) {
+    const d = await getJSON('https://api.riftcodex.com/cards/name?fuzzy=' + encodeURIComponent(name) + '&size=20');
+    return listOf(d).filter(c => c && c.name).map(fromRiftcodex);
+  }
+
   // A result with only links, for games or cards no free database covers.
   function linkOnly(game, name, code) {
     const q = [name, code].filter(Boolean).join(' ');
@@ -168,6 +190,7 @@
       sure.push(...(r.length ? r : [linkOnly('One Piece', name, codes.onepiece)]));
     }
     if (!sure.length && codes.digimon && want('digimon')) sure.push(linkOnly('Digimon', name, codes.digimon));
+    if (!sure.length && codes.riftbound && want('riftbound')) sure.push(...await safe(riftboundByCode(codes.riftbound)));
     if (!sure.length && codes.mtgSet && codes.mtgNumber && want('mtg')) sure.push(...await safe(magicBySetNumber(codes.mtgSet, codes.mtgNumber)));
     if (sure.length) return { cards: sure, confident: true, errors: safe.errors };
 
@@ -177,11 +200,12 @@
     if (want('mtg')) jobs.push(safe(magicByName(name)));
     if (want('ygo')) jobs.push(safe(ygoByName(name)));
     if (want('lorcana')) jobs.push(safe(lorcana(name, codes.fraction)));
+    if (want('riftbound')) jobs.push(safe(riftboundByName(name)));
     const all = (await Promise.all(jobs)).flat();
     for (const c of all) {
       c._score = P.nameScore(name, c.name);
       // A matching collector number is strong evidence.
-      if (codes.fraction && (c.game === 'Pokémon' || c.game === 'Lorcana')) {
+      if (codes.fraction && (c.game === 'Pokémon' || c.game === 'Lorcana' || c.game === 'Riftbound')) {
         const n = parseInt(codes.fraction.number, 10);
         if (parseInt(c._localId ?? c.number, 10) === n) c._score += 0.15;
         if (c._total && String(c._total) === String(codes.fraction.total).replace(/^0+/, '')) c._score += 0.1;
@@ -191,20 +215,20 @@
     const top = all[0];
     const confident = !!top && (top._score >= 1.05 || (top._score >= 0.9 && (!all[1] || all[1]._score < top._score - 0.05 || all[1].name === top.name)));
     if (!all.length && game !== 'auto') {
-      const label = { pokemon: 'Pokémon', mtg: 'Magic', ygo: 'Yu-Gi-Oh!', lorcana: 'Lorcana', onepiece: 'One Piece', digimon: 'Digimon', other: 'Other' }[game];
+      const label = { pokemon: 'Pokémon', mtg: 'Magic', ygo: 'Yu-Gi-Oh!', lorcana: 'Lorcana', riftbound: 'Riftbound', onepiece: 'One Piece', digimon: 'Digimon', other: 'Other' }[game];
       if (game === 'onepiece' || game === 'digimon' || game === 'other') return { cards: [linkOnly(label, name, '')], confident: false, errors: safe.errors };
     }
     return { cards: all.slice(0, 8), confident, errors: safe.errors };
   }
 
   function ebayGraded(card, grade, sold) {
-    const base = [card.name, card.set, card.number && card.number !== card.setCode ? card.number : card.setCode].filter(Boolean).join(' ');
+    const base = [card.name, card.set, card.number && card.number !== card.setCode ? card.number : card.setCode, card.game === 'Riftbound' ? 'Riftbound' : ''].filter(Boolean).join(' ');
     let u = 'https://www.ebay.com/sch/183454/i.html?_nkw=' + encodeURIComponent([base, grade].filter(Boolean).join(' ')) + '&LH_ItemCondition=2750';
     if (sold) u += '&LH_Sold=1&LH_Complete=1';
     return u;
   }
 
-  const api = { resolve, ebayGraded, tcgSearch, setFetch: f => { fetchFn = f; cache.clear(); }, _internal: { pokemon, magicByName, ygoBySetCode, ygoByName, lorcana, onePiece } };
+  const api = { resolve, ebayGraded, tcgSearch, setFetch: f => { fetchFn = f; cache.clear(); }, _internal: { riftboundByCode, riftboundByName, pokemon, magicByName, ygoBySetCode, ygoByName, lorcana, onePiece } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CardLookup = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -19,8 +19,9 @@ To update the site later, upload the changed files to the same repository again.
 
 ## Using it
 
-- Hold one card inside the frame, flat and in good light, until it turns pink.
-- Pick the game at the top if you know it. **Any game** checks Pokémon, Magic, Yu-Gi-Oh! and Lorcana. Pick **Lorcana** or **One Piece** for those cards, because their names sit in a different spot.
+- Hold one card inside the frame, or lay it flat on a table and hold the phone over it. Once the picture is still for a moment, the page snaps a full-size picture on its own (the screen flashes) and reads that. It keeps snapping every few seconds until it finds the card, and the frame turns pink when it does.
+- **Snap now** takes the picture straight away. **Use a photo** reads a picture from your camera roll or the camera app, which is the sharpest option.
+- Pick the game at the top if you know it. **Any game** checks Pokémon, Magic, Yu-Gi-Oh!, Lorcana and Riftbound. Pick **Lorcana**, **One Piece** or **Riftbound** for those cards, because their names sit in a different spot.
 - **Scan next card** goes on to the next card. **Not this card** shows other matches.
 - Type a name in the search box if a card won't scan.
 
@@ -32,6 +33,7 @@ To update the site later, upload the changed files to the same repository again.
 | Magic | Scryfall (free, no key) | Yes, normal and foil (daily) | Yes |
 | Yu-Gi-Oh! | YGOPRODeck (free, no key) | Yes, for the printing it reads from the set code | No (YGOPRODeck asks apps not to load its images) |
 | Lorcana | Lorcast (free, no key) | Yes, normal and foil | Yes |
+| Riftbound | Riftcodex (free, no key) | No free price source yet; the TCGplayer button opens the card's own listing | Yes |
 | One Piece | OPTCG API (best effort) | Sometimes | Sometimes |
 | Digimon and others | none | No, links only | No |
 

@@ -56,6 +56,12 @@
         break;
       }
     }
+    // Riftbound: "OGN • 011/298" (set, collector number, set size).
+    if ((m = t.match(/\b([A-Z]{3})\s*[•·*.\-+°]?\s*([0-9OIlSBZ]{3})[a-z*]?\s*\/\s*([0-9OIlSBZ]{2,3})\b/))) {
+      out.riftbound = { set: m[1].toLowerCase(), number: fixDigits(m[2]), total: fixDigits(m[3]) };
+    }
+    // "OGN - 202/298" also looks like a Yu-Gi-Oh code; the "/total" settles it.
+    if (out.riftbound && out.ygo && out.ygo.startsWith(out.riftbound.set.toUpperCase() + '-')) delete out.ygo;
     if ((m = t.match(/\b([A-Z]{0,3}[0-9OIlSBZ]{1,3}[a-z]?)\s?\/\s?([A-Z]{0,3}[0-9OIlSBZ]{2,3})\b/))) {
       const num = /^[A-Z]{2,3}/.test(m[1]) ? m[1].replace(/^([A-Z]+)(.*)$/, (_, a, b) => a + fixDigits(b)) : fixDigits(m[1]);
       const tot = /^[A-Z]{2,3}/.test(m[2]) ? m[2].replace(/^([A-Z]+)(.*)$/, (_, a, b) => a + fixDigits(b)) : fixDigits(m[2]);

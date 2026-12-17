@@ -53,3 +53,8 @@ h3{font-size:16px;margin:16px 0 6px}
 .err{color:var(--pink);font-weight:600}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.row3{display:flex;gap:8px;width:100%}
+.row3 .btn{flex:1 1 0;padding:10px 8px;font-size:15px}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s ease-out;z-index:3}
+#flash.on{opacity:.55;transition:none}
+@media (prefers-reduced-motion: reduce){#flash{transition:none}}

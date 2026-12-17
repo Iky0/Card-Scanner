@@ -15,13 +15,14 @@
   };
 
   const video = $('video'), guide = $('guide');
-  const card = document.createElement('canvas'); card.width = 720; card.height = 1006;
+  const card = document.createElement('canvas'); card.width = 240; card.height = 335;
   const cctx = card.getContext('2d', { willReadFrequently: true });
   const tiny = document.createElement('canvas'); tiny.width = 24; tiny.height = 34;
   const tctx = tiny.getContext('2d', { willReadFrequently: true });
 
   let worker = null, scanning = false, busy = false, prevTiny = null;
-  let lastKey = '', lastRes = null, streak = { id: '', n: 0 }, ignoreId = '', ignoreUntil = 0;
+  let steady = 0, lastSnap = 0, prevTop = '', ignoreId = '', ignoreUntil = 0;
+  const lookCache = new Map();
   let current = null, currentList = [], currentThumb = '';
 
   // ---------- Camera ----------
@@ -31,7 +32,8 @@
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
       video.srcObject = stream;
       await video.play().catch(() => {});
       $('startBox').hidden = true;
@@ -58,49 +60,122 @@
   }
 
   // ---------- Frame capture ----------
-  function grabCard() {
+  // Where the on-screen frame sits in the video's own pixels.
+  function guideRect() {
     const vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh) return false;
+    if (!vw || !vh) return null;
     const vr = video.getBoundingClientRect(), gr = guide.getBoundingClientRect();
     const scale = Math.max(vr.width / vw, vr.height / vh);
     const offX = (vr.width - vw * scale) / 2, offY = (vr.height - vh * scale) / 2;
-    const sx = (gr.left - vr.left - offX) / scale, sy = (gr.top - vr.top - offY) / scale;
-    const sw = gr.width / scale, sh = gr.height / scale;
-    cctx.filter = 'grayscale(1) contrast(1.25)';
-    cctx.drawImage(video, sx, sy, sw, sh, 0, 0, card.width, card.height);
-    cctx.filter = 'none';
+    let sx = (gr.left - vr.left - offX) / scale, sy = (gr.top - vr.top - offY) / scale;
+    let sw = gr.width / scale, sh = gr.height / scale;
+    sx = Math.max(0, sx); sy = Math.max(0, sy);
+    sw = Math.min(sw, vw - sx); sh = Math.min(sh, vh - sy);
+    return sw > 20 && sh > 20 ? { sx, sy, sw, sh } : null;
+  }
+
+  // Small copy of the frame, only used to tell whether the card is still.
+  function grabCard() {
+    const r = guideRect();
+    if (!r) return false;
+    cctx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, card.width, card.height);
     return true;
   }
 
-  // Skip frames while the card is moving or the picture is too dark.
   function frameCheck() {
     tctx.drawImage(card, 0, 0, tiny.width, tiny.height);
     const d = tctx.getImageData(0, 0, tiny.width, tiny.height).data;
     let sum = 0, diff = 0;
     const g = new Float32Array(tiny.width * tiny.height);
-    for (let i = 0; i < g.length; i++) { g[i] = d[i * 4]; sum += g[i]; if (prevTiny) diff += Math.abs(g[i] - prevTiny[i]); }
-    const moving = prevTiny ? diff / g.length > 14 : true;
+    for (let i = 0; i < g.length; i++) { g[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3; sum += g[i]; if (prevTiny) diff += Math.abs(g[i] - prevTiny[i]); }
+    const moving = prevTiny ? diff / g.length > 20 : true;
     prevTiny = g;
     return { dark: sum / g.length < 35, moving };
   }
 
-  function bandCanvas(band, scale) {
+  // A sharp still of the card at the camera's full resolution, like a photo.
+  function grabStill() {
+    const r = guideRect();
+    if (!r) return null;
+    const scale = Math.min(2, Math.max(1, 1400 / r.sh));
+    const c = document.createElement('canvas');
+    c.width = Math.round(r.sw * scale); c.height = Math.round(r.sh * scale);
+    const x = c.getContext('2d');
+    x.filter = 'grayscale(1) contrast(1.3)';
+    x.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  function cut(src, band, scale) {
     const [x, y, w, h] = band;
     const c = document.createElement('canvas');
-    c.width = Math.round(card.width * w * scale); c.height = Math.round(card.height * h * scale);
-    c.getContext('2d').drawImage(card, card.width * x, card.height * y, card.width * w, card.height * h, 0, 0, c.width, c.height);
+    c.width = Math.max(1, Math.round(src.width * w * scale)); c.height = Math.max(1, Math.round(src.height * h * scale));
+    c.getContext('2d').drawImage(src, src.width * x, src.height * y, src.width * w, src.height * h, 0, 0, c.width, c.height);
+    return c;
+  }
+  function fit(src, maxSide) {
+    const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+    if (k === 1) return src;
+    const c = document.createElement('canvas');
+    c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     return c;
   }
 
   async function ocr(canvas, psm) {
     await worker.setParameters({ tessedit_pageseg_mode: String(psm) });
     const { data } = await worker.recognize(canvas);
-    return data.text || '';
+    return data;
+  }
+
+  // Read a still: the whole card for any text, then the strips where names and numbers sit.
+  // whole = a photo where the card's position isn't known.
+  async function readStill(src, whole) {
+    const game = $('game').value;
+    const all = await ocr(fit(src, whole ? 1800 : 1400), 3);
+    let text = all.text || '';
+    // The card's name is usually the biggest text on it.
+    const big = (all.lines || [])
+      .filter(l => (l.confidence ?? 100) > 35)
+      .map(l => ({ n: P.extractName(l.text || ''), h: (l.bbox?.y1 ?? 0) - (l.bbox?.y0 ?? 0) }))
+      .filter(l => l.n.length >= 3 && !/^[A-Z]{1,4}$/.test(l.n))
+      .sort((a, b) => b.h - a.h)
+      .slice(0, 4).map(l => l.n);
+    const names = [];
+    if (!whole) {
+      const low = (await ocr(cut(src, BANDS.low, 1.5), 11)).text || '';
+      text += '\n' + low;
+      const c0 = P.extractCodes(low);
+      if (game === 'onepiece' || c0.onepiece) names.push(P.extractName(low.replace(/\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/g, '')));
+      if (game !== 'riftbound' && game !== 'other') {
+        const band = game === 'lorcana' ? BANDS.mid : BANDS.top;
+        names.push(P.extractName((await ocr(cut(src, band, 1), 7)).text || ''));
+      }
+    }
+    names.push(...big);
+    const seen = new Set();
+    const candidates = names.filter(n => n && n.length >= 3 && !seen.has(P.norm(n)) && seen.add(P.norm(n)));
+    return { candidates, codes: P.extractCodes(text) };
+  }
+
+  // Try each name the reader found until one matches a card well.
+  async function lookupCandidates(cands, codes, game) {
+    let best = null;
+    for (const name of (cands.length ? cands.slice(0, 4) : [''])) {
+      const key = JSON.stringify([game, P.norm(name), codes]);
+      let res = lookCache.get(key);
+      if (!res) { res = await L.resolve({ name, codes, game }); if (!res.errors.length) lookCache.set(key, res); }
+      if (res.confident && res.cards.length) return res;
+      if (res.cards.length && (!best || (res.cards[0]._score ?? 0) > (best.cards[0]._score ?? 0))) best = res;
+      if (!best && res.errors.length) best = res;
+    }
+    return best || { cards: [], confident: false, errors: [] };
   }
 
   // ---------- Scan loop ----------
+  // Watches a small copy of the video. Once the card is still, it snaps a full-size still and reads that.
   function resume() {
-    scanning = true; streak = { id: '', n: 0 }; prevTiny = null;
+    scanning = true; steady = 0; prevTiny = null; prevTop = ''; lastSnap = Date.now() - 800;
     $('pauseBtn').textContent = 'Pause';
     guide.classList.remove('found');
     setGuide('Hold one card inside the frame');
@@ -118,61 +193,108 @@
     busy = true;
     try { await scanOnce(); } catch (e) { $('readout').textContent = 'Reader error: ' + (e?.message || e); }
     busy = false;
-    if (scanning) setTimeout(loop, 250);
+    if (scanning) setTimeout(loop, 120);
   }
 
   async function scanOnce() {
     if (document.hidden || !worker || !grabCard()) { await sleep(400); return; }
     const { dark, moving } = frameCheck();
-    if (dark) { setGuide('Too dark, find more light'); await sleep(300); return; }
-    if (moving) { setGuide('Hold steady…'); await sleep(150); return; }
-    guide.classList.add('busy'); setGuide('Reading…');
-    const game = $('game').value;
-    const nameBand = game === 'lorcana' ? BANDS.mid : BANDS.top;
-    const lowText = await ocr(bandCanvas(BANDS.low, 2), 11);
-    const codes = P.extractCodes(lowText);
-    let name = '';
-    if (game === 'onepiece' || codes.onepiece) name = P.extractName(lowText.replace(/\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/g, ''));
-    else name = P.extractName(await ocr(bandCanvas(nameBand, 1.5), 7));
-    guide.classList.remove('busy');
-    if (!scanning) return;
-    const bits = [name && `“${name}”`, codes.ygo, codes.onepiece, codes.digimon, codes.fraction && `${codes.fraction.number}/${codes.fraction.total}`, codes.mtgSet && `${codes.mtgSet.toUpperCase()} ${codes.mtgNumber || ''}`].filter(Boolean);
-    $('readout').textContent = bits.length ? 'Read: ' + bits.join(' · ') : 'Can’t read text yet. Move closer or tilt away from glare.';
-    if (!bits.length) { setGuide('Hold one card inside the frame'); return; }
-
-    const key = JSON.stringify([game, P.norm(name), codes]);
-    let res = lastRes;
-    if (key !== lastKey) {
-      setGuide('Looking it up…');
-      res = await L.resolve({ name, codes, game });
-      lastKey = key; lastRes = res;
-    }
-    if (!scanning) return;
-    const top = res.cards[0];
-    if (!top) {
-      setGuide(res.errors.length ? 'Can’t reach the card databases right now' : 'Not found yet, keep it steady');
-      return;
-    }
-    if (top.id === ignoreId && Date.now() < ignoreUntil) { setGuide('Show the next card'); return; }
-    streak = streak.id === top.id ? { id: top.id, n: streak.n + 1 } : { id: top.id, n: 1 };
-    const isCode = !!(codes.ygo || codes.onepiece || codes.digimon || (codes.mtgSet && codes.mtgNumber));
-    if (res.confident && (isCode || streak.n >= 2)) found(top, res.cards);
-    else setGuide(`Is it ${top.name}? Hold steady…`);
+    if (dark) { steady = 0; setGuide('Too dark, find more light'); await sleep(300); return; }
+    steady = moving ? 0 : steady + 1;
+    const since = Date.now() - lastSnap;
+    // Snap once it's been still for a moment, or every few seconds anyway.
+    if ((steady >= 2 && since > 1500) || since > 4000) { await snap(false); return; }
+    if (moving) setGuide('Hold still for a moment…');
   }
 
-  function found(c, list) {
+  async function snap(manual) {
+    if (!worker) { setGuide('The card reader is still loading'); return; }
+    lastSnap = Date.now();
+    const s = grabStill();
+    if (!s) return;
+    flash();
+    guide.classList.add('busy'); setGuide('Snapped, reading…');
+    const thumb = thumbOf(s);
+    let r;
+    try { r = await readStill(s, false); } finally { guide.classList.remove('busy'); lastSnap = Date.now(); }
+    await handleRead(r, manual, thumb);
+    lastSnap = Date.now();
+  }
+
+  function flash() {
+    const f = $('flash'); f.classList.add('on');
+    requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+  }
+
+  async function handleRead({ candidates, codes }, manual, thumb) {
+    if (!scanning && !manual) return;
+    const game = $('game').value;
+    const bits = [candidates[0] && `“${candidates[0]}”`, codes.ygo, codes.onepiece, codes.digimon,
+      codes.riftbound && `${codes.riftbound.set.toUpperCase()} ${codes.riftbound.number}/${codes.riftbound.total}`,
+      !codes.riftbound && codes.fraction && `${codes.fraction.number}/${codes.fraction.total}`,
+      codes.mtgSet && `${codes.mtgSet.toUpperCase()} ${codes.mtgNumber || ''}`].filter(Boolean);
+    $('readout').textContent = bits.length ? 'Read: ' + bits.join(' · ') : 'Couldn’t read any text. Move closer, add light, or tilt away from glare.';
+    if (!bits.length) {
+      if (manual) failSheet('Couldn’t read any text on that picture. Try more light, fill the frame with the card, or type the name.');
+      else setGuide('Can’t read it yet, trying again…');
+      return;
+    }
+    setGuide('Looking it up…');
+    const res = await lookupCandidates(candidates, codes, game);
+    if (!scanning && !manual) return;
+    const top = res.cards[0];
+    if (!top) {
+      const msg = res.errors.length ? 'Can’t reach the card databases right now' : 'No match yet';
+      if (manual) failSheet(res.errors.length ? 'Couldn’t reach the card databases. Check your connection.' : `No match for what I read (${bits.join(' · ')}). Try picking the game, or type the name.`);
+      else setGuide(msg + ', trying again…');
+      return;
+    }
+    if (!manual && top.id === ignoreId && Date.now() < ignoreUntil) { setGuide('Show the next card'); return; }
+    const again = prevTop === top.id; prevTop = top.id;
+    if (manual || res.confident || again) { currentThumb = thumb; found(top, res.cards, !res.confident); }
+    else setGuide(`Is it ${top.name}? Checking again…`);
+  }
+
+  function failSheet(msg) {
+    pause('Paused. Tap Resume to scan');
+    $('result').innerHTML = `<p class="err">${esc(msg)}</p>`;
+    $('choices').innerHTML = ''; $('sheet').hidden = false;
+  }
+
+  function found(c, list, unsure) {
     pause();
     guide.classList.add('found');
     setGuide(c.name);
     try { navigator.vibrate?.(60); } catch {}
-    currentThumb = thumbFromCard();
     show(c, list);
+    if (unsure && list.length > 1) showChoices(list.slice(1), 'Not right? Other matches');
   }
 
-  function thumbFromCard() {
+  function thumbOf(src) {
     const t = document.createElement('canvas'); t.width = 90; t.height = 126;
-    t.getContext('2d').drawImage(card, 0, 0, t.width, t.height);
+    t.getContext('2d').drawImage(src, 0, 0, t.width, t.height);
     try { return t.toDataURL('image/jpeg', 0.7); } catch { return ''; }
+  }
+
+  // ---------- A photo from the camera roll or the camera app ----------
+  async function readPhoto(file) {
+    pause('Reading your photo…');
+    $('sheet').hidden = true; document.body.classList.remove('has-result');
+    try {
+      if (!worker) { setGuide('Loading the card reader…'); await loadOCR(); }
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Couldn’t open that picture')); i.src = url; });
+      const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const x = c.getContext('2d'); x.filter = 'grayscale(1) contrast(1.3)'; x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      setGuide('Reading your photo…');
+      const r = await readStill(c, true);
+      await handleRead(r, true, thumbOf(c));
+    } catch (e) {
+      failSheet('Couldn’t read that photo. ' + (e?.message || ''));
+    }
   }
 
   // ---------- Result ----------
@@ -214,7 +336,6 @@
     $('sheet').hidden = true;
     document.body.classList.remove('has-result');
     window.scrollTo({ top: 0 });
-    lastKey = ''; lastRes = null;
     resume();
   }
 
@@ -267,7 +388,9 @@
   // ---------- Wiring ----------
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   try { const g = localStorage.getItem(GKEY); if (g) $('game').value = g; } catch {}
-  $('game').addEventListener('change', () => { try { localStorage.setItem(GKEY, $('game').value); } catch {} lastKey = ''; streak = { id: '', n: 0 }; });
+  $('game').addEventListener('change', () => { try { localStorage.setItem(GKEY, $('game').value); } catch {} prevTop = ''; });
+  $('snapBtn').addEventListener('click', () => { if (busy) { setGuide('Reading, one moment…'); return; } { busy = true; snap(true).catch(e => failSheet('Reader error: ' + (e?.message || e))).finally(() => { busy = false; if (scanning) loop(); }); } });
+  $('photo').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) readPhoto(f); });
   $('startBtn').addEventListener('click', startCamera);
   $('pauseBtn').addEventListener('click', () => scanning ? pause('Paused') : ( $('sheet').hidden = true, document.body.classList.remove('has-result'), resume()));
   $('searchForm').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); typedSearch($('q').value); });
