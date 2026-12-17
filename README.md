@@ -33,7 +33,7 @@ To update the site later, upload the changed files to the same repository again.
 | Magic | Scryfall (free, no key) | Yes, normal and foil (daily) | Yes |
 | Yu-Gi-Oh! | YGOPRODeck (free, no key) | Yes, for the printing it reads from the set code | No (YGOPRODeck asks apps not to load its images) |
 | Lorcana | Lorcast (free, no key) | Yes, normal and foil | Yes |
-| Riftbound | Riftcodex (free, no key) | No free price source yet; the TCGplayer button opens the card's own listing | Yes |
+| Riftbound | Full card list built into the site (from [riftbound-cards](https://github.com/LouisCourrian/riftbound-cards), MIT), with Riftcodex for the TCGplayer listing | No free price source yet; the TCGplayer button opens the card's own listing | Yes |
 | One Piece | OPTCG API (best effort) | Sometimes | Sometimes |
 | Digimon and others | none | No, links only | No |
 
@@ -68,8 +68,14 @@ If your site lives somewhere other than iky0.github.io, also add a plain variabl
 
 - `index.html`: the page.
 - `style.css`: the look.
-- `config.js`: the price helper's address.
+- `config.js`: the price helper's address and your Claude page.
 - `worker.js`: the price helper, which runs on Cloudflare, not on GitHub.
 - `app.js`: camera, scan loop, results and history.
 - `parse.js`: pulls the name and codes out of the text it reads.
 - `lookup.js`: calls the card databases and builds the TCGplayer and eBay links.
+- `riftbound-data.js`: every Riftbound card's name, number and picture, so Riftbound cards match on the phone.
+- `riftbound-local.js`: finds the Riftbound card whose name and number best fit what the reader saw.
+
+## Updating the Riftbound list
+
+When a new Riftbound set comes out, download `cards.json` from the latest riftbound-cards release and rebuild `riftbound-data.js` with the small script in its header comment, or ask Claude to do it.

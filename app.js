@@ -172,7 +172,7 @@
     names.push(...big);
     const seen = new Set();
     const candidates = names.filter(n => n && n.length >= 3 && !seen.has(P.norm(n)) && seen.add(P.norm(n)));
-    return { candidates, codes: P.extractCodes(text) };
+    return { candidates, codes: P.extractCodes(text), text, lines: big };
   }
 
   // Look the card up by its printed code and by each name the reader found, then rank everything.
@@ -277,9 +277,21 @@
     requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
   }
 
-  async function handleRead({ candidates, codes }, manual, thumb) {
+  async function handleRead({ candidates, codes, text = '', lines = [] }, manual, thumb) {
     if (!scanning && !manual) return;
     const game = $('game').value;
+    // Riftbound: match against the full card list on the phone first.
+    const rb = riftboundLocal(text, lines, codes, game);
+    if (rb) {
+      const bits = [codes.riftbound && `${codes.riftbound.set.toUpperCase()} ${codes.riftbound.number}/${codes.riftbound.total}`, candidates[0] && `“${candidates[0]}”`].filter(Boolean);
+      $('readout').textContent = 'Read: ' + (bits.join(' · ') || 'card text');
+      const top = rb.cards[0];
+      if (!manual && top.id === ignoreId && Date.now() < ignoreUntil) { setGuide('Show the next card'); return; }
+      prevTop = top.id; currentThumb = thumb; lastRead = bits.join(' · ');
+      found(top, rb.cards, !rb.confident);
+      addTcgLink(top);
+      return true;
+    }
     const bits = [candidates[0] && `“${candidates[0]}”`, codes.ygo, codes.onepiece, codes.digimon,
       codes.riftbound && `${codes.riftbound.set.toUpperCase()} ${codes.riftbound.number}/${codes.riftbound.total}`,
       !codes.riftbound && codes.fraction && `${codes.fraction.number}/${codes.fraction.total}`,
@@ -306,6 +318,29 @@
     currentThumb = thumb; lastRead = bits.join(' · ');
     found(top, res.cards, !res.confident);
     return true;
+  }
+
+  // Use the on-phone Riftbound list when the game is Riftbound, or on Auto when a Riftbound
+  // number was read or the name fits a Riftbound card very well.
+  function riftboundLocal(text, lines, codes, game) {
+    if (!window.RiftboundLocal || (game !== 'riftbound' && game !== 'auto')) return null;
+    const code = codes.riftbound ? { set: codes.riftbound.set, number: codes.riftbound.number, total: codes.riftbound.total } : null;
+    const r = RiftboundLocal.match({ text, lines, code });
+    if (!r.cards.length) return null;
+    if (game === 'auto' && !(code && r.cards[0]._score >= 1) && !(r.confident && r.score >= 0.92)) return null;
+    return r;
+  }
+  // The card list has no TCGplayer product ids, so ask Riftcodex for the exact listing in the background.
+  function addTcgLink(c) {
+    if (!c.rbCode || c.tcgId || c._tcgTried) return;
+    c._tcgTried = true;
+    const [set, number] = c.rbCode.split('-');
+    L._internal.riftboundByCode({ set, number }).then(list => {
+      const hit = list.find(x => x.tcgId && P.nameScore(c.name.split(',')[0], x.name) >= 0.8);
+      if (!hit) return;
+      c.tcgId = hit.tcgId; c.tcgUrl = hit.tcgUrl;
+      if (current === c) show(c, currentList, true);
+    }).catch(() => {});
   }
 
   function failSheet(msg) {
@@ -483,7 +518,13 @@
     pause('Searching…');
     const codes = P.extractCodes(q.toUpperCase());
     const name = q.replace(/\b[A-Z0-9]{2,5}-[A-Z]{0,2}\d{2,3}\b/gi, '').replace(/\b\d+\s*\/\s*\d+\b/, '').trim();
-    const res = await L.resolve({ name, codes, game: $('game').value });
+    let res = null;
+    const g = $('game').value;
+    if (window.RiftboundLocal && (g === 'riftbound' || g === 'auto')) {
+      const rb = RiftboundLocal.match({ text: name, lines: [name], code: codes.riftbound || null });
+      if (rb.cards.length && (g === 'riftbound' || (rb.confident && rb.score >= 0.92))) res = { cards: rb.cards, confident: rb.confident, errors: [] };
+    }
+    if (!res) res = await L.resolve({ name, codes, game: g });
     if (!res.cards.length) {
       $('result').innerHTML = `<p class="err">${res.errors.length ? 'Couldn’t reach the card databases. Check your connection.' : 'No match. Check the spelling, or pick the game.'}</p>`;
       $('choices').innerHTML = ''; $('sheet').hidden = false;
@@ -491,6 +532,7 @@
     }
     currentThumb = ''; lastRead = ''; shotDone(false);
     show(res.cards[0], res.cards);
+    addTcgLink(res.cards[0]);
     if (res.cards.length > 1 && !res.confident) showChoices(res.cards.slice(1), 'Did you mean');
     setGuide('Paused. Tap Resume to scan');
   }
