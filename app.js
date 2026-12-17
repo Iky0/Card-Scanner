@@ -406,6 +406,29 @@
     return `<div class="grades">${rows}</div><p class="note">Asking prices on eBay right now, not sold prices. Tap a grade to open its cheapest listing.</p>`;
   }
 
+  // ---------- Prices through the user's own Claude page ----------
+  const CLAUDE_PAGE = (window.CARDSCAN_CONFIG && window.CARDSCAN_CONFIG.claudePage) || '';
+  function claudeText(c) {
+    const where = [c.game, c.set, c.number ? '#' + c.number : ''].filter(Boolean).join(', ');
+    return where ? `${c.name} (${where})` : c.name;
+  }
+  function copyForClaude(c) {
+    const text = claudeText(c);
+    const done = ok => { const n = $('claudeNote'); if (n) n.textContent = ok ? `Copied “${text}”. Paste it into the search box on your Claude page.` : `Type “${text}” into the search box on your Claude page.`; };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => done(true), () => done(oldCopy(text))); }
+      else done(oldCopy(text));
+    } catch (e) { done(false); }
+  }
+  function oldCopy(text) {
+    try {
+      const t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy'); t.remove(); return ok;
+    } catch (e) { return false; }
+  }
+
   // ---------- Result ----------
   function show(c, list = [c], quiet = false) {
     current = c; currentList = list;
@@ -420,6 +443,7 @@
       <p class="note">${esc(c.priceNote || '')}</p>
       ${lastRead ? `<p class="note">I read: ${esc(lastRead)}</p>` : ''}
       <a class="btn alt" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">See listings on TCGplayer</a>
+      ${CLAUDE_PAGE ? `<a class="btn claude" id="claudeBtn" href="${esc(CLAUDE_PAGE)}" target="_blank" rel="noopener">Get prices with Claude</a><p class="note" id="claudeNote">Copies the card's name and opens your Claude card scanner. Paste it into the search box there.</p>` : ''}
       <h3>Graded copies on eBay</h3>
       ${HELPER ? '<div id="ebayBox"><p class="note">Loading graded prices…</p></div><p class="note">Or search eBay yourself:</p>' : ''}
       <label class="toggle"><input type="checkbox" id="soldToggle" ${sold ? 'checked' : ''}> Sold listings</label>
@@ -429,6 +453,7 @@
     $('sheet').hidden = false;
     $('soldToggle').addEventListener('change', () => show(current, currentList, true));
     $('nextBtn').addEventListener('click', nextCard);
+    if ($('claudeBtn')) $('claudeBtn').addEventListener('click', () => copyForClaude(c));
     $('wrongBtn').addEventListener('click', () => showChoices(currentList.filter(x => x !== current), 'Other matches'));
     document.body.classList.add('has-result');
     loadHelperPrices(c);

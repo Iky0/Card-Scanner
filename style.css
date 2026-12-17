@@ -70,3 +70,5 @@ h3{font-size:16px;margin:16px 0 6px}
 .grade{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none}
 .grade b{font-weight:700}
 .grade span{color:var(--sky);font-weight:600;text-align:right}
+.btn.claude{margin-top:10px;width:100%}
+#claudeNote{margin-top:6px}

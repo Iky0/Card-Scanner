@@ -39,6 +39,10 @@ To update the site later, upload the changed files to the same repository again.
 
 For every game, you get a TCGplayer button and eBay buttons for graded copies (All graded, PSA 10, PSA 9, BGS 9.5, CGC 10, TAG 10), with a **Sold listings** switch.
 
+## Prices with Claude (no keys)
+
+Each result has a **Get prices with Claude** button. It copies the card's name and opens your Claude "Card scanner" page, set as `claudePage` in `config.js`. Paste the name into that page's search box and Claude looks up TCGplayer and graded eBay prices, Riftbound included. You need to be signed in to Claude. Leave `claudePage` empty to hide the button.
+
 ## Price helper (Riftbound prices and graded eBay prices)
 
 Riftbound prices and graded eBay prices need keys, and keys can't sit in a public website. `worker.js` is a small free Cloudflare Worker that keeps them secret and answers the site.
