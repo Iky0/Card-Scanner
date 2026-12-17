@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Card Scan">
+<meta name="theme-color" content="#0a2540">
+<title>Card scanner</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="guide"><span id="guideText">Starting camera…</span></div>
+    <div id="topbar">
+      <h1>Card <b>scanner</b></h1>
+      <select id="game" aria-label="Card game">
+        <option value="auto">Any game</option>
+        <option value="pokemon">Pokémon</option>
+        <option value="mtg">Magic</option>
+        <option value="ygo">Yu-Gi-Oh!</option>
+        <option value="lorcana">Lorcana</option>
+        <option value="onepiece">One Piece</option>
+        <option value="digimon">Digimon</option>
+        <option value="other">Other</option>
+      </select>
+    </div>
+    <div id="readout" aria-live="polite"></div>
+    <div id="startBox" hidden>
+      <p id="startMsg">Tap to turn on the camera.</p>
+      <button class="btn hot" id="startBtn">Start camera</button>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button class="btn alt" id="pauseBtn">Pause</button>
+    <form id="searchForm">
+      <input type="search" id="q" placeholder="Or type a card name" aria-label="Card name" autocomplete="off">
+      <button class="btn alt" aria-label="Search">Search</button>
+    </form>
+  </div>
+
+  <section id="sheet" hidden>
+    <div class="grab"></div>
+    <div id="result"></div>
+    <div id="choices"></div>
+  </section>
+
+  <section id="history" hidden>
+    <h2>Recent scans</h2>
+    <div id="histList"></div>
+  </section>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="parse.js"></script>
+<script src="lookup.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
