@@ -98,12 +98,29 @@
     const r = guideRect();
     if (!r) return null;
     const scale = Math.min(2, Math.max(1, 1400 / r.sh));
-    const c = document.createElement('canvas');
-    c.width = Math.round(r.sw * scale); c.height = Math.round(r.sh * scale);
-    const x = c.getContext('2d');
+    const color = document.createElement('canvas');
+    color.width = Math.round(r.sw * scale); color.height = Math.round(r.sh * scale);
+    color.getContext('2d').drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, color.width, color.height);
+    const gray = document.createElement('canvas');
+    gray.width = color.width; gray.height = color.height;
+    const x = gray.getContext('2d');
     x.filter = 'grayscale(1) contrast(1.3)';
-    x.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, c.width, c.height);
-    return c;
+    x.drawImage(color, 0, 0);
+    return { gray, color };
+  }
+
+  // The snapped card, frozen in the frame with a scanning line while it reads.
+  function showShot(src) {
+    let url = '';
+    try { url = fit(src, 700).toDataURL('image/jpeg', 0.85); } catch {}
+    if (!url) return;
+    $('shotImg').src = url;
+    $('shot').hidden = false;
+    $('shot').classList.add('scanning');
+  }
+  function shotDone(keep) {
+    $('shot').classList.remove('scanning');
+    if (!keep) $('shot').hidden = true;
   }
 
   function cut(src, band, scale) {
@@ -207,7 +224,7 @@
   // ---------- Scan loop ----------
   // Watches a small copy of the video. Once the card is still, it snaps a full-size still and reads that.
   function resume() {
-    scanning = true; steady = 0; prevTiny = null; prevTop = ''; lastSnap = Date.now() - 800;
+    scanning = true; steady = 0; prevTiny = null; prevTop = ''; shotDone(false); lastSnap = Date.now() - 800;
     $('pauseBtn').textContent = 'Pause';
     guide.classList.remove('found');
     setGuide('Hold one card inside the frame');
@@ -242,14 +259,16 @@
   async function snap(manual) {
     if (!worker) { setGuide('The card reader is still loading'); return; }
     lastSnap = Date.now();
-    const s = grabStill();
-    if (!s) return;
+    const shot = grabStill();
+    if (!shot) return;
     flash();
-    guide.classList.add('busy'); setGuide('Snapped, reading…');
-    const thumb = thumbOf(s);
+    showShot(shot.color);
+    guide.classList.add('busy'); setGuide('Got it, scanning…');
+    const thumb = thumbOf(shot.color);
     let r;
-    try { r = await readStill(s, false); } finally { guide.classList.remove('busy'); lastSnap = Date.now(); }
-    await handleRead(r, manual, thumb);
+    try { r = await readStill(shot.gray, false); } catch (e) { shotDone(false); throw e; } finally { guide.classList.remove('busy'); lastSnap = Date.now(); }
+    const ok = await handleRead(r, manual, thumb);
+    shotDone(!!ok);
     lastSnap = Date.now();
   }
 
@@ -282,9 +301,11 @@
       return;
     }
     if (!manual && top.id === ignoreId && Date.now() < ignoreUntil) { setGuide('Show the next card'); return; }
-    const again = prevTop === top.id && (top._score ?? 0) >= 0.75; prevTop = top.id;
-    if (manual || res.confident || again) { currentThumb = thumb; lastRead = bits.join(' · '); found(top, res.cards, !res.confident); }
-    else setGuide(`Is it ${top.name}? Checking again…`);
+    // One snap per card: show what it found and stop snapping until Scan next card.
+    prevTop = top.id;
+    currentThumb = thumb; lastRead = bits.join(' · ');
+    found(top, res.cards, !res.confident);
+    return true;
   }
 
   function failSheet(msg) {
@@ -321,10 +342,14 @@
       c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
       const x = c.getContext('2d'); x.filter = 'grayscale(1) contrast(1.3)'; x.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      setGuide('Reading your photo…');
+      const color = document.createElement('canvas'); color.width = c.width; color.height = c.height;
+      color.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      showShot(color);
+      setGuide('Scanning your photo…');
       const r = await readStill(c, true);
-      await handleRead(r, true, thumbOf(c));
+      shotDone(!!(await handleRead(r, true, thumbOf(color))));
     } catch (e) {
+      shotDone(false);
       failSheet('Couldn’t read that photo. ' + (e?.message || ''));
     }
   }
@@ -342,7 +367,7 @@
       ${prices ? `<div class="prices">${prices}</div>` : ''}
       <p class="note">${esc(c.priceNote || '')}</p>
       ${lastRead ? `<p class="note">I read: ${esc(lastRead)}</p>` : ''}
-      <a class="btn" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">Open on TCGplayer</a>
+      <a class="btn alt" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">See listings on TCGplayer</a>
       <h3>Graded copies on eBay</h3>
       <label class="toggle"><input type="checkbox" id="soldToggle" ${sold ? 'checked' : ''}> Sold listings</label>
       <div class="chips">${GRADES.map(g => `<a href="${esc(L.ebayGraded(c, g, sold))}" target="_blank" rel="noopener">${esc(g || 'All graded')}</a>`).join('')}</div>
@@ -384,7 +409,7 @@
       $('choices').innerHTML = ''; $('sheet').hidden = false;
       setGuide('Paused'); return;
     }
-    currentThumb = ''; lastRead = '';
+    currentThumb = ''; lastRead = ''; shotDone(false);
     show(res.cards[0], res.cards);
     if (res.cards.length > 1 && !res.confident) showChoices(res.cards.slice(1), 'Did you mean');
     setGuide('Paused. Tap Resume to scan');
@@ -414,7 +439,7 @@
     const b = e.target.closest('button[data-i]'); if (!b) return;
     const x = loadHistory()[+b.dataset.i]; if (!x) return;
     pause('Paused. Tap Resume to scan');
-    currentThumb = x.thumb || ''; lastRead = '';
+    currentThumb = x.thumb || ''; lastRead = ''; shotDone(false);
     show(x.card, [x.card]);
   });
 
