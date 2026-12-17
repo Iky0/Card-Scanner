@@ -23,7 +23,7 @@
   let worker = null, scanning = false, busy = false, prevTiny = null;
   let steady = 0, lastSnap = 0, prevTop = '', ignoreId = '', ignoreUntil = 0;
   const lookCache = new Map();
-  let current = null, currentList = [], currentThumb = '';
+  let current = null, currentList = [], currentThumb = '', lastRead = '';
 
   // ---------- Camera ----------
   async function startCamera() {
@@ -138,7 +138,7 @@
     const big = (all.lines || [])
       .filter(l => (l.confidence ?? 100) > 35)
       .map(l => ({ n: P.extractName(l.text || ''), h: (l.bbox?.y1 ?? 0) - (l.bbox?.y0 ?? 0) }))
-      .filter(l => l.n.length >= 3 && !/^[A-Z]{1,4}$/.test(l.n))
+      .filter(l => l.n.length >= 3 && !/^[A-Z]{1,4}$/.test(l.n) && l.n.split(' ').length <= 5)
       .sort((a, b) => b.h - a.h)
       .slice(0, 4).map(l => l.n);
     const names = [];
@@ -158,18 +158,50 @@
     return { candidates, codes: P.extractCodes(text) };
   }
 
-  // Try each name the reader found until one matches a card well.
+  // Look the card up by its printed code and by each name the reader found, then rank everything.
+  // A code match only counts as sure when the name on the card agrees with it, because one
+  // misread digit in the code points at a different card.
+  async function cachedResolve(q) {
+    const key = JSON.stringify([q.game, P.norm(q.name), q.codes]);
+    let res = lookCache.get(key);
+    if (!res) { res = await L.resolve(q); if (!res.errors.length) lookCache.set(key, res); }
+    return res;
+  }
+  const hasCode = c => !!(c.ygo || c.onepiece || c.digimon || c.riftbound || (c.mtgSet && c.mtgNumber));
+
   async function lookupCandidates(cands, codes, game) {
-    let best = null;
-    for (const name of (cands.length ? cands.slice(0, 4) : [''])) {
-      const key = JSON.stringify([game, P.norm(name), codes]);
-      let res = lookCache.get(key);
-      if (!res) { res = await L.resolve({ name, codes, game }); if (!res.errors.length) lookCache.set(key, res); }
-      if (res.confident && res.cards.length) return res;
-      if (res.cards.length && (!best || (res.cards[0]._score ?? 0) > (best.cards[0]._score ?? 0))) best = res;
-      if (!best && res.errors.length) best = res;
+    const names = cands.slice(0, 4);
+    const pool = new Map(), errors = [];
+    const add = (cards, score) => {
+      for (const c0 of cards) {
+        const c = { ...c0, _score: score ? score(c0) : (c0._score ?? 0) };
+        const prev = pool.get(c.id);
+        if (!prev || c._score > prev._score) pool.set(c.id, c);
+      }
+    };
+    const agree = c => names.length ? Math.max(...names.map(n => P.nameScore(n, c.name))) : 1;
+
+    if (hasCode(codes)) {
+      const r = await cachedResolve({ name: '', codes, game });
+      errors.push(...r.errors);
+      if (r.cards.length) {
+        add(r.cards, c => agree(c) + 0.05);
+        const top = [...pool.values()].sort((x, y) => y._score - x._score)[0];
+        if (top._score >= 0.75) return { cards: [...pool.values()].sort((x, y) => y._score - x._score), confident: true, errors };
+      }
     }
-    return best || { cards: [], confident: false, errors: [] };
+    // Names only from here (keep n/total, which only nudges the ranking).
+    const soft = codes.fraction ? { fraction: codes.fraction } : {};
+    let confident = false;
+    for (const name of names) {
+      const r = await cachedResolve({ name, codes: soft, game });
+      errors.push(...r.errors);
+      add(r.cards);
+      if (r.confident && r.cards.length) { confident = true; break; }
+    }
+    const cards = [...pool.values()].sort((x, y) => y._score - x._score);
+    if (confident && cards[1] && cards[1]._score > cards[0]._score - 0.05 && cards[1].name !== cards[0].name) confident = false;
+    return { cards: cards.slice(0, 8), confident, errors };
   }
 
   // ---------- Scan loop ----------
@@ -250,8 +282,8 @@
       return;
     }
     if (!manual && top.id === ignoreId && Date.now() < ignoreUntil) { setGuide('Show the next card'); return; }
-    const again = prevTop === top.id; prevTop = top.id;
-    if (manual || res.confident || again) { currentThumb = thumb; found(top, res.cards, !res.confident); }
+    const again = prevTop === top.id && (top._score ?? 0) >= 0.75; prevTop = top.id;
+    if (manual || res.confident || again) { currentThumb = thumb; lastRead = bits.join(' · '); found(top, res.cards, !res.confident); }
     else setGuide(`Is it ${top.name}? Checking again…`);
   }
 
@@ -309,6 +341,7 @@
       <div class="card">${img}<div>${tags}<p class="name">${esc(c.name)}</p><p class="sub">${esc(sub)}</p></div></div>
       ${prices ? `<div class="prices">${prices}</div>` : ''}
       <p class="note">${esc(c.priceNote || '')}</p>
+      ${lastRead ? `<p class="note">I read: ${esc(lastRead)}</p>` : ''}
       <a class="btn" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">Open on TCGplayer</a>
       <h3>Graded copies on eBay</h3>
       <label class="toggle"><input type="checkbox" id="soldToggle" ${sold ? 'checked' : ''}> Sold listings</label>
@@ -351,7 +384,7 @@
       $('choices').innerHTML = ''; $('sheet').hidden = false;
       setGuide('Paused'); return;
     }
-    currentThumb = '';
+    currentThumb = ''; lastRead = '';
     show(res.cards[0], res.cards);
     if (res.cards.length > 1 && !res.confident) showChoices(res.cards.slice(1), 'Did you mean');
     setGuide('Paused. Tap Resume to scan');
@@ -381,7 +414,7 @@
     const b = e.target.closest('button[data-i]'); if (!b) return;
     const x = loadHistory()[+b.dataset.i]; if (!x) return;
     pause('Paused. Tap Resume to scan');
-    currentThumb = x.thumb || '';
+    currentThumb = x.thumb || ''; lastRead = '';
     show(x.card, [x.card]);
   });
 
