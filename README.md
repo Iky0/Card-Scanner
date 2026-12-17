@@ -78,4 +78,4 @@ If your site lives somewhere other than iky0.github.io, also add a plain variabl
 
 ## Updating the Riftbound list
 
-When a new Riftbound set comes out, download `cards.json` from the latest riftbound-cards release and rebuild `riftbound-data.js` with the small script in its header comment, or ask Claude to do it.
+When a new Riftbound set comes out, download `cards.json` from the latest riftbound-cards release and run `python3 tools/build_riftbound_data.py cards.json riftbound-data.js`, or ask Claude to do it.
