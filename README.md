@@ -75,6 +75,22 @@ If your site lives somewhere other than iky0.github.io, also add a plain variabl
 - `lookup.js`: calls the card databases and builds the TCGplayer and eBay links.
 - `riftbound-data.js`: every Riftbound card's name, number and picture, so Riftbound cards match on the phone.
 - `riftbound-local.js`: finds the Riftbound card whose name and number best fit what the reader saw.
+- `pokemon-data.js`: every English Pokémon card's name, set and number, from PokemonTCG/pokemon-tcg-data.
+- `card-names.js`: checks what the reader saw against each game's full list of card names, and for Pokémon against the number and set size too.
+- `names/`: name and code lists for Yu-Gi-Oh!, Lorcana, One Piece and Digimon, saved weekly by `.github/workflows/card-names.yml`. Magic's list comes from Scryfall.
+
+## How a scan is read
+
+1. A sharp still of the card is read whole, and its text tells which game it is.
+2. The strip with the card's name and the strip with its number or code are cut out, enlarged and cleaned up (black and white that copes with glare and shadow) and read again.
+3. What was read is checked against that game's full card list on the phone, so a misread letter or two still finds the real card. For Pokémon, the number and set size (like 094/146) pick the exact printing, and settle Pikachu against Pikachu ex.
+4. The card databases are then asked for that exact card, its picture and its prices.
+
+When the reader can't tell two cards apart, it says so and lists both instead of guessing.
+
+## Updating the Pokémon list
+
+When a new Pokémon set comes out, get a fresh copy of github.com/PokemonTCG/pokemon-tcg-data and run `python3 tools/build_pokemon_data.py path/to/pokemon-tcg-data pokemon-data.js`, or ask Claude to do it.
 
 ## Updating the Riftbound list
 

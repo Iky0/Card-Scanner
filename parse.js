@@ -73,6 +73,35 @@
     return out;
   }
 
+  // Possible "number/total" readings of a small number strip. OCR often loses the slash
+  // ("094146"), reads it as 1, 7 or V ("0941146", "SM23V248") or drops it into a %.
+  // These are only guesses: the caller keeps the one that matches a real card with the same name.
+  function fractionGuesses(text) {
+    const out = [], seen = new Set();
+    const add = (number, total) => {
+      const k = number + '/' + total;
+      if (/\d/.test(number) && /^\d{2,3}$/.test(total) && !seen.has(k)) { seen.add(k); out.push({ number, total }); }
+    };
+    const f = extractCodes(text || '').fraction;
+    if (f) add(f.number, f.total);
+    const t = String(text || '').replace(/[—–]/g, '-');
+    for (const m of t.matchAll(/(?:^|[^A-Za-z0-9])([A-Z]{0,3})([0-9OIlSBZ%V\\|/]{4,9})(?=$|[^A-Za-z0-9])/g)) {
+      const pre = m[1], r = fixDigits(m[2].replace(/[%V\\|]/g, '/'));
+      if (r.includes('/')) {
+        const [a, b] = r.split('/');
+        if (/^\d+$/.test(a)) { add(pre + a, b); if (b.length === 4) add(pre + a, b.slice(1)); }
+        continue;
+      }
+      if (!/^\d+$/.test(r)) continue;
+      for (let i = 1; i < r.length - 1; i++) {
+        const a = r.slice(0, i), b = r.slice(i);
+        add(pre + a, b);
+        if (b.length === 4) add(pre + a, b.slice(1)); // the slash read as another digit
+      }
+    }
+    return out.slice(0, 24);
+  }
+
   // Which game a card is from, judged from all the text on it: printed codes plus the
   // words each game prints in its frame. Returns { game, scores } where game is '' when unsure.
   const SIGNS = {
@@ -127,7 +156,7 @@
     return Math.max(full, head * 0.97);
   }
 
-  const api = { extractName, extractCodes, detectGame, similarity, nameScore, fixDigits, norm, cleanLine };
+  const api = { extractName, extractCodes, fractionGuesses, detectGame, similarity, nameScore, fixDigits, norm, cleanLine };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CardParse = api;
 })(typeof window !== 'undefined' ? window : globalThis);

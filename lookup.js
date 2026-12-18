@@ -9,7 +9,13 @@
   async function getJSON(url) {
     if (cache.has(url)) return cache.get(url);
     const p = (async () => {
-      const r = await fetchFn(url, { headers: { Accept: 'application/json' } });
+      // Give up after 10 seconds so a database that never answers can't stall the scanner.
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), 10000) : null;
+      let r;
+      try { r = await fetchFn(url, { headers: { Accept: 'application/json' }, signal: ctl ? ctl.signal : undefined }); }
+      catch (e) { throw new Error(ctl && ctl.signal.aborted ? 'Timed out' : (e && e.message) || 'Network error'); }
+      finally { if (timer) clearTimeout(timer); }
       if (r.status === 404) return null;
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
@@ -127,8 +133,11 @@
     };
   }
   async function lorcana(name, fraction) {
-    const data = await getJSON('https://api.lorcast.com/v0/cards/search?q=' + encodeURIComponent(name));
+    // Search by the character's name; the version after " - " picks the card from what comes back.
+    const base = String(name).split(/\s[-–—]\s/)[0];
+    const data = await getJSON('https://api.lorcast.com/v0/cards/search?q=' + encodeURIComponent(base));
     let list = (data?.results || []).map(fromLorcast);
+    if (base !== name) list.sort((a, b) => P.nameScore(name, b.name) - P.nameScore(name, a.name));
     if (fraction) {
       const hit = list.filter(c => parseInt(c.number, 10) === parseInt(fraction.number, 10));
       if (hit.length) list = hit;
@@ -232,7 +241,7 @@
     return u;
   }
 
-  const api = { resolve, ebayGraded, ebayQuery, tcgSearch, setFetch: f => { fetchFn = f; cache.clear(); }, _internal: { riftboundByCode, riftboundByName, pokemon, magicByName, ygoBySetCode, ygoByName, lorcana, onePiece } };
+  const api = { resolve, ebayGraded, ebayQuery, tcgSearch, linkOnly, setFetch: f => { fetchFn = f; cache.clear(); }, _internal: { riftboundByCode, riftboundByName, pokemon, magicByName, ygoBySetCode, ygoByName, lorcana, onePiece } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CardLookup = api;
 })(typeof window !== 'undefined' ? window : globalThis);

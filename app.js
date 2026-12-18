@@ -27,16 +27,50 @@
   let lastAdded = null; // the card the last scan added to the list, so a correction can swap it
 
   // ---------- Camera ----------
+  let stream = null, opening = null, restarts = 0, darkSince = 0;
+  async function openStream() {
+    if (opening) return opening;
+    opening = (async () => {
+      try { stream?.getTracks().forEach(t => t.stop()); } catch {}
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      const track = stream.getVideoTracks()[0];
+      try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
+      track.addEventListener('ended', () => { if (scanning) ensureCamera(); });
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      await framesReady(3000);
+    })();
+    try { await opening; } finally { opening = null; }
+  }
+  // Wait until the video is showing real frames.
+  async function framesReady(ms) {
+    const t0 = Date.now();
+    while ((!video.videoWidth || video.readyState < 2) && Date.now() - t0 < ms) await sleep(100);
+    return !!video.videoWidth && video.readyState >= 2;
+  }
+  // iPhone Safari can stop or freeze the camera while the result sheet is open, which leaves a
+  // black frame. Before scanning again, check the camera is live and restart it if not.
+  async function ensureCamera() {
+    if (!navigator.mediaDevices?.getUserMedia || $('startBox').hidden === false && !stream) return;
+    const track = stream && stream.getVideoTracks()[0];
+    try {
+      if (!track || track.readyState === 'ended' || track.muted) { await openStream(); return; }
+      if (video.srcObject !== stream) video.srcObject = stream;
+      if (video.paused || video.ended) await video.play().catch(() => {});
+      if (!(await framesReady(1500))) await openStream();
+    } catch (e) {
+      const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      showStart(denied ? 'Camera access is off. In Safari, tap aA in the address bar, then Website Settings, and allow Camera.' : 'The camera stopped. Tap Start camera.', true);
+    }
+  }
+
   async function startCamera() {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       showStart('The camera only works when this page is opened over https, for example from GitHub Pages.', false);
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
-      try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
-      video.srcObject = stream;
-      await video.play().catch(() => {});
+      await openStream();
       $('startBox').hidden = true;
       setGuide('Loading the card reader…');
       await loadOCR();
@@ -131,6 +165,65 @@
     c.getContext('2d').drawImage(src, src.width * x, src.height * y, src.width * w, src.height * h, 0, 0, c.width, c.height);
     return c;
   }
+  // A strip of the card made easier to read: stretched contrast, and for small print
+  // black-and-white with dark text on white, plus a white margin (the reader likes one).
+  function cleanStrip(src, band, wantH, bw) {
+    const bh = src.height * band[3], bwid = src.width * band[2];
+    const scale = Math.max(1, Math.min(3, wantH / bh, (bw ? 3400 : 2200) / bwid));
+    const c = cut(src, band, scale);
+    const x = c.getContext('2d', { willReadFrequently: true });
+    const im = x.getImageData(0, 0, c.width, c.height), d = im.data, n = d.length / 4;
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < n; i++) hist[d[i * 4]]++;
+    // For a plain strip, stretch so the darkest 2% are black and the lightest 2% white.
+    let lo = 0, hi = 255, acc = 0;
+    for (; lo < 255 && (acc += hist[lo]) < n * 0.02; lo++);
+    acc = 0; for (; hi > 0 && (acc += hist[hi]) < n * 0.02; hi--);
+    // (Black and white works from the plain grey: stretching first would also stretch the grain.)
+    const k = bw ? 1 : 255 / Math.max(1, hi - lo), base = bw ? 0 : lo;
+    const v = new Uint8ClampedArray(n);
+    for (let i = 0; i < n; i++) v[i] = (d[i * 4] - base) * k;
+    if (bw) {
+      // Black and white by comparing each pixel with its neighbourhood (Bradley's method),
+      // which copes with glare and shadow across the strip, unlike one threshold for all of it.
+      const W = c.width, H = c.height, r = Math.max(4, Math.round(H * 0.3));
+      const I = new Float64Array((W + 1) * (H + 1));
+      for (let y = 0; y < H; y++) {
+        let row = 0;
+        for (let xx = 0; xx < W; xx++) { row += v[y * W + xx]; I[(y + 1) * (W + 1) + xx + 1] = I[y * (W + 1) + xx + 1] + row; }
+      }
+      const out = new Uint8ClampedArray(n);
+      let dark = 0;
+      for (let y = 0; y < H; y++) {
+        const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+        for (let xx = 0; xx < W; xx++) {
+          const x0 = Math.max(0, xx - r), x1 = Math.min(W, xx + r + 1);
+          const sum = I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0];
+          const black = v[y * W + xx] * (y1 - y0) * (x1 - x0) <= sum * 0.85;
+          out[y * W + xx] = black ? 0 : 255; if (black) dark++;
+        }
+      }
+      if (dark > n * 0.5) for (let i = 0; i < n; i++) out[i] = 255 - out[i]; // light text on a dark strip
+      v.set(out);
+    }
+    for (let i = 0; i < n; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v[i]; d[i * 4 + 3] = 255; }
+    x.putImageData(im, 0, 0);
+    const pad = Math.round(c.height * 0.25);
+    const out = document.createElement('canvas');
+    out.width = c.width + pad * 2; out.height = c.height + pad * 2;
+    const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height); o.drawImage(c, pad, pad);
+    return out;
+  }
+  // Where each game prints its name and its number or code (x, y, w, h as parts of the card).
+  const NAME_BAND = {
+    pokemon: [0.05, 0.025, 0.66, 0.075], mtg: [0.05, 0.035, 0.72, 0.07], ygo: [0.05, 0.03, 0.78, 0.085],
+    lorcana: BANDS.mid, onepiece: [0.06, 0.80, 0.88, 0.10], digimon: [0.10, 0.80, 0.80, 0.10]
+  };
+  const CODE_BAND = {
+    pokemon: [0.00, 0.875, 1.00, 0.11], ygo: [0.45, 0.70, 0.55, 0.08], onepiece: [0.40, 0.87, 0.60, 0.13],
+    mtg: [0.00, 0.88, 0.65, 0.12], lorcana: [0.00, 0.90, 0.60, 0.10], riftbound: [0.00, 0.88, 0.65, 0.12]
+  };
+
   function fit(src, maxSide) {
     const k = Math.min(1, maxSide / Math.max(src.width, src.height));
     if (k === 1) return src;
@@ -155,29 +248,44 @@
     // On Auto, work out the game from the card's own text, fresh on every scan.
     const guess = game === 'auto' ? (P.detectGame(text).game || 'auto') : game;
     // The card's name is usually the biggest text on it.
-    const big = (all.lines || [])
-      .filter(l => (l.confidence ?? 100) > 35)
-      .map(l => ({ n: P.extractName(l.text || ''), h: (l.bbox?.y1 ?? 0) - (l.bbox?.y0 ?? 0) }))
+    const bigLines = (all.lines || [])
+      .filter(l => (l.confidence ?? 100) > 35 && !/evolves\s+from/i.test(l.text || ''))
+      .map(l => ({ raw: (l.text || '').trim(), n: P.extractName(l.text || ''), h: (l.bbox?.y1 ?? 0) - (l.bbox?.y0 ?? 0) }))
       .filter(l => l.n.length >= 3 && !/^[A-Z]{1,4}$/.test(l.n) && l.n.split(' ').length <= 5)
       .sort((a, b) => b.h - a.h)
-      .slice(0, 4).map(l => l.n);
+      .slice(0, 4);
+    const big = bigLines.map(l => l.n), bigRaw = bigLines.map(l => l.raw);
     const names = [];
+    // Text from the strips where the name is printed, for checking against the game's card list.
+    const focus = [];
+    let codeText = '';
     if (!whole) {
-      const low = (await ocr(cut(src, BANDS.low, 1.5), 11)).text || '';
-      text += '\n' + low;
-      const c0 = P.extractCodes(low);
-      if (guess === 'onepiece' || c0.onepiece) names.push(P.extractName(low.replace(/\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/g, '')));
+      // The number or code, read big and in black and white.
+      codeText = (await ocr(cleanStrip(src, CODE_BAND[guess] || [0.00, 0.865, 1.00, 0.125], 160, true), 11)).text || '';
+      text += '\n' + codeText;
+      // Games with the name low on the card, or not worked out yet: the whole lower part too.
+      if (!NAME_BAND[guess] || guess === 'onepiece' || guess === 'digimon') {
+        const low = (await ocr(cut(src, BANDS.low, 1.5), 11)).text || '';
+        text += '\n' + low;
+        const c0 = P.extractCodes(low);
+        if (guess === 'onepiece' || c0.onepiece) names.push(P.extractName(low.replace(/\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/g, '')));
+      }
       if (guess !== 'riftbound' && guess !== 'other') {
-        const band = guess === 'lorcana' ? BANDS.mid : BANDS.top;
-        names.push(P.extractName((await ocr(cut(src, band, 1), 7)).text || ''));
+        const band = NAME_BAND[guess] || BANDS.top;
+        let nameText = ((await ocr(cleanStrip(src, band, 150, false), 7)).text || '').trim();
+        // Nothing useful: try again in black and white.
+        if ((nameText.match(/[A-Za-z]/g) || []).length < 3) nameText = ((await ocr(cleanStrip(src, band, 150, true), 7)).text || '').trim();
+        if (nameText) focus.push(nameText.replace(/\s+/g, ' '));
+        names.push(P.extractName(nameText));
       }
     }
+    focus.push(...bigRaw);
     names.push(...big);
     const seen = new Set();
     const candidates = names.filter(n => n && n.length >= 3 && !seen.has(P.norm(n)) && seen.add(P.norm(n)));
     const codes = P.extractCodes(text);
     const detected = game === 'auto' ? P.detectGame(text, codes).game : '';
-    return { candidates, codes, text, lines: big, detected };
+    return { candidates, codes, text, lines: big, detected, focus, codeText };
   }
 
   // Look the card up by its printed code and by each name the reader found, then rank everything.
@@ -230,10 +338,18 @@
   // Watches a small copy of the video. Once the card is still, it snaps a full-size still and reads that.
   function resume() {
     scanning = true; steady = 0; prevTiny = null; prevTop = ''; shotDone(false); lastSnap = Date.now() - 800;
+    restarts = 0; darkSince = 0; lastRead = '';
+    $('readout').textContent = '';
     $('pauseBtn').textContent = 'Pause';
-    guide.classList.remove('found');
-    setGuide('Hold one card inside the frame');
-    if (!busy) loop();
+    guide.classList.remove('found', 'busy');
+    // A read that got stuck (a lookup that never answered) shouldn't block scanning forever.
+    if (busy && Date.now() - busySince > 20000) busy = false;
+    setGuide('Starting the camera…');
+    ensureCamera().then(() => {
+      if (!scanning) return;
+      setGuide('Hold one card inside the frame');
+      if (!busy) loop();
+    });
   }
   function pause(msg) {
     scanning = false;
@@ -242,9 +358,10 @@
   }
   function setGuide(t) { $('guideText').textContent = t; }
 
+  let busySince = 0;
   async function loop() {
     if (!scanning || busy) return;
-    busy = true;
+    busy = true; busySince = Date.now();
     try { await scanOnce(); } catch (e) { $('readout').textContent = 'Reader error: ' + (e?.message || e); }
     busy = false;
     if (scanning) setTimeout(loop, 120);
@@ -253,7 +370,14 @@
   async function scanOnce() {
     if (document.hidden || !worker || !grabCard()) { await sleep(400); return; }
     const { dark, moving } = frameCheck();
-    if (dark) { steady = 0; setGuide('Too dark, find more light'); await sleep(300); return; }
+    if (dark) {
+      steady = 0;
+      // A black frame that stays black is usually a frozen camera, not a dark room: restart it (twice at most).
+      if (!darkSince) darkSince = Date.now();
+      if (Date.now() - darkSince > 2500 && restarts < 2) { restarts++; darkSince = 0; setGuide('Restarting the camera…'); await openStream().catch(() => {}); return; }
+      setGuide('Too dark, find more light'); await sleep(300); return;
+    }
+    darkSince = 0;
     steady = moving ? 0 : steady + 1;
     const since = Date.now() - lastSnap;
     // Snap once it's been still for a moment, or every few seconds anyway.
@@ -282,7 +406,7 @@
     requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
   }
 
-  async function handleRead({ candidates, codes, text = '', lines = [], detected = '' }, manual, thumb) {
+  async function handleRead({ candidates, codes, text = '', lines = [], detected = '', focus = [], codeText = '' }, manual, thumb) {
     if (!scanning && !manual) return;
     const picked = $('game').value;
     // On Auto, use the game this card's text points to; if that finds nothing, try every game.
@@ -313,8 +437,30 @@
       return;
     }
     setGuide('Looking it up…');
-    let res = await lookupCandidates(candidates, codes, game);
-    if (!res.cards.length && game !== picked) res = await lookupCandidates(candidates, codes, picked);
+    // Check the name (and for Pokémon the number) against the game's full card list first,
+    // so the lookups start from a real card name instead of the raw reading.
+    const local = await localNames(game, focus.length ? focus : candidates, codes, codeText, text);
+    let lookGame = game, lookCodes = codes, lookNames = candidates;
+    if (local) {
+      lookGame = local.game;
+      lookNames = [local.name, ...(local.others || []).slice(0, 2), ...candidates];
+      if (local.fraction) lookCodes = { ...codes, fraction: local.fraction };
+      bits.push(`checked: ${local.name}${local.fraction ? ' ' + local.fraction.number + '/' + local.fraction.total : ''}`);
+      $('readout').textContent = 'Read: ' + bits.join(' · ') + looks;
+    }
+    let res = await lookupCandidates(lookNames, lookCodes, lookGame);
+    if (!res.cards.length && lookGame !== picked) res = await lookupCandidates(lookNames, lookCodes, picked);
+    if (local) {
+      const agrees = res.cards[0] && P.nameScore(local.name, res.cards[0].name) >= 0.95;
+      if (agrees && local.confident) res.confident = true;
+      // The databases didn't answer or found something else: use the card list's own entry.
+      if (!agrees && local.cards && local.cards.length) {
+        const same = res.cards.filter(c => P.nameScore(local.name, c.name) >= 0.95);
+        res = same.length ? { ...res, cards: [...same, ...res.cards.filter(c => !same.includes(c))], confident: res.confident || local.confident }
+          : { ...res, cards: [...local.cards, ...res.cards], confident: local.confident };
+      }
+      if (!res.cards.length && local.confident) res = { cards: [L.linkOnly(GAME[local.game] || local.game, local.name, local.code || '')], confident: true, errors: res.errors };
+    }
     if (!scanning && !manual) return;
     const top = res.cards[0];
     if (!top) {
@@ -329,6 +475,34 @@
     currentThumb = thumb; lastRead = bits.join(' · ');
     found(top, res.cards, !res.confident);
     return true;
+  }
+
+  // The game's full card list, on the phone. Returns { game, name, confident, fraction, cards, others, code } or null.
+  async function localNames(game, focus, codes, codeText = '', text = '') {
+    const N = window.CardNames;
+    if (!N || !focus.length) return null;
+    try {
+      if (game === 'pokemon' || (game === 'auto' && !codes.riftbound)) {
+        // Try each way the small number could be read; keep the one that's a real card with this name.
+        let r = null;
+        for (const g of [...P.fractionGuesses(codeText), ...P.fractionGuesses(text)]) {
+          const x = N.pokemon({ focus, fraction: g });
+          if (x && x.fraction && x.confident) { r = x; break; }
+        }
+        if (!r) r = N.pokemon({ focus, fraction: null });
+        // On Auto, only when the card list is sure, since the card may be from another game.
+        if (!r || (game === 'auto' && !(r.confident && (r.fraction || r.score >= 0.9)))) return null;
+        return { ...r, game: 'pokemon' };
+      }
+      if (['mtg', 'ygo', 'lorcana', 'onepiece', 'digimon'].includes(game)) {
+        const code = codes.ygo || codes.onepiece || codes.digimon ||
+          (game === 'lorcana' && codes.fraction ? `${codes.fraction.number}/${codes.fraction.total}` : '') || '';
+        // The first time, the game's list has to download; don't wait on it for long.
+        const r = await Promise.race([N.other(game, { focus, code }), sleep(5000).then(() => null)]);
+        return r ? { ...r, game, code } : null;
+      }
+    } catch {}
+    return null;
   }
 
   // Use the on-phone Riftbound list when the game is Riftbound, or on Auto when a Riftbound
@@ -711,7 +885,7 @@
   $('startBtn').addEventListener('click', startCamera);
   $('pauseBtn').addEventListener('click', () => scanning ? pause('Paused') : ( $('sheet').hidden = true, document.body.classList.remove('has-result'), resume()));
   $('searchForm').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); typedSearch($('q').value); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && scanning && !busy) loop(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && scanning) ensureCamera().then(() => { if (scanning && !busy) loop(); }); });
   renderHistory();
   renderList();
   if (typeof Tesseract === 'undefined') showStart('The card reader didn’t load. Check your connection and reload the page.', false);
