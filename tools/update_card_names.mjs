@@ -28,7 +28,7 @@ async function get(path, text = false) {
 
 // "Monkey.D.Luffy (Parallel)" -> "Monkey.D.Luffy"; "Agumon - BT1-010" -> "Agumon".
 const clean = n => String(n || '').replace(/\s*\[[^\]]*\]\s*/g, ' ').replace(/\s*\([^)]*\)\s*/g, ' ')
-  .replace(/\s+-\s+[A-Z]{1,4}\d{0,2}-?\d{2,3}[A-Z]?$/, '').replace(/\s+/g, ' ').trim();
+  .replace(/\s+/g, ' ').trim().replace(/\s+-\s+[A-Z]{1,4}\d{0,2}-?\d{2,3}[A-Z]?$/, '').trim();
 
 const updated = (await get('/last-updated.txt', true)).trim();
 const cats = (await get('/tcgplayer/categories')).results || [];

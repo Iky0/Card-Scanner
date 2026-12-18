@@ -185,12 +185,14 @@
     if (ctl) setTimeout(() => ctl.abort(), 20000);
     const p = f(url, { headers: { Accept: 'application/json' }, signal: ctl ? ctl.signal : undefined }).then(r => r.ok ? r.json() : null).then(d => {
       if (!d) return null;
-      const names = game === 'mtg' ? d.data : d.names;
+      // Older lists may still carry a code after the name ("Trafalgar Law - OP10-119").
+      const names = (game === 'mtg' ? d.data : d.names).map(n => String(n).replace(/\s+-\s+[A-Z]{1,4}\d{0,2}-?\d{2,3}[A-Z]?$/, ''));
       if (!Array.isArray(names) || !names.length) return null;
       // Double-faced Magic cards: match each face on its own.
       const all = game === 'mtg' ? names.flatMap(n => n.includes(' // ') ? [n, ...n.split(' // ')] : [n]) : names;
       const codes = new Map();
-      for (const [code, i] of d.codes || []) codes.set(codeKey(code), names[i]);
+      // Digimon codes come with the rarity after them ("BT27-054 C"); the card's own print may not show it.
+      for (const [code, i] of d.codes || []) { codes.set(codeKey(code), names[i]); codes.set(codeKey(String(code).replace(/\s+[A-Z]{1,3}$/, '')), names[i]); }
       return { index: makeIndex(all), codes, names };
     }).catch(() => null);
     p.then(v => { if (!v) lists.delete(game); });
