@@ -90,7 +90,7 @@
       game: 'Riftbound', name: full, set: (D.sets && D.sets[c.set]) || c.set.toUpperCase(), setCode: c.set.toUpperCase(),
       number: c.total ? `${n}/${c.total}` : n, rarity: { C: 'Common', U: 'Uncommon', R: 'Rare', E: 'Epic', S: 'Showcase' }[c.rar] || '',
       image: c.img ? D.img + c.img : null, prices: [],
-      priceNote: 'No free price source for Riftbound. Tap Get prices with Claude for prices.',
+      priceNote: 'Checking TCGplayer prices…',
       tcgUrl: 'https://www.tcgplayer.com/search/all/product?q=' + encodeURIComponent(`${c.name} Riftbound`),
       tcgId: null, rbCode: `${c.set}-${c.num}`,
       source: 'Riftbound card list', id: `rb:${c.set}-${c.num}-${c.total}`, _score: score

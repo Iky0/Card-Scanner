@@ -1,0 +1,39 @@
+name: Update Riftbound prices
+
+on:
+  schedule:
+    - cron: '37 */6 * * *'   # checks four times a day; only downloads when TCGCSV has new prices
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - tools/update_riftbound_prices.mjs
+      - .github/workflows/riftbound-prices.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: riftbound-prices
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Download prices
+        run: node tools/update_riftbound_prices.mjs riftbound-prices.json
+      - name: Save them
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add riftbound-prices.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Update Riftbound prices"
+          git pull --rebase origin main
+          git push origin HEAD:main

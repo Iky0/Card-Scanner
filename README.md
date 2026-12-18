@@ -33,7 +33,7 @@ To update the site later, upload the changed files to the same repository again.
 | Magic | Scryfall (free, no key) | Yes, normal and foil (daily) | Yes |
 | Yu-Gi-Oh! | YGOPRODeck (free, no key) | Yes, for the printing it reads from the set code | No (YGOPRODeck asks apps not to load its images) |
 | Lorcana | Lorcast (free, no key) | Yes, normal and foil | Yes |
-| Riftbound | Full card list built into the site (from [riftbound-cards](https://github.com/LouisCourrian/riftbound-cards), MIT), with Riftcodex for the TCGplayer listing | No free price source yet; the TCGplayer button opens the card's own listing | Yes |
+| Riftbound | TCGplayer prices saved once a day by a GitHub Action from [TCGCSV](https://tcgcsv.com) (free, no key). Full card list built into the site (from [riftbound-cards](https://github.com/LouisCourrian/riftbound-cards), MIT), with Riftcodex for the TCGplayer listing | No free price source yet; the TCGplayer button opens the card's own listing | Yes |
 | One Piece | OPTCG API (best effort) | Sometimes | Sometimes |
 | Digimon and others | none | No, links only | No |
 
@@ -79,3 +79,13 @@ If your site lives somewhere other than iky0.github.io, also add a plain variabl
 ## Updating the Riftbound list
 
 When a new Riftbound set comes out, download `cards.json` from the latest riftbound-cards release and run `python3 tools/build_riftbound_data.py cards.json riftbound-data.js`, or ask Claude to do it.
+
+## My cards list
+
+Every card you scan goes into **My cards** with a count. Scan the same card again, or tap **+**, to add one; tap **−** to take one off. Each line shows the price for one card times how many you have, and the total is at the bottom. If a scan picked the wrong card, tap **Not this card** and choose the right one, and the count moves over. The list stays on your phone (in the browser), so each friend has their own.
+
+## Riftbound prices
+
+`.github/workflows/riftbound-prices.yml` runs `tools/update_riftbound_prices.mjs` a few times a day. It downloads Riftbound prices from TCGCSV, which copies TCGplayer's prices once a day, and saves them in `riftbound-prices.json`. The site reads that file, so it needs no key and never calls TCGCSV from your phone. You can run it by hand from the repo's **Actions** tab.
+
+Graded prices from eBay still need an eBay key, so the eBay buttons open searches instead.

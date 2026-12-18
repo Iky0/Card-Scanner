@@ -5,7 +5,7 @@
   const money = n => (typeof n === 'number' && isFinite(n)) ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
   const P = window.CardParse, L = window.CardLookup;
   const GRADES = ['', 'PSA 10', 'PSA 9', 'BGS 9.5', 'CGC 10', 'TAG 10'];
-  const HKEY = 'cardscan.history.v1', GKEY = 'cardscan.game';
+  const HKEY = 'cardscan.history.v1', GKEY = 'cardscan.game', LKEY = 'cardscan.list.v1';
 
   // Where each game prints its name, as fractions of the card (x, y, w, h).
   const BANDS = {
@@ -24,6 +24,7 @@
   let steady = 0, lastSnap = 0, prevTop = '', ignoreId = '', ignoreUntil = 0;
   const lookCache = new Map();
   let current = null, currentList = [], currentThumb = '', lastRead = '';
+  let lastAdded = null; // the card the last scan added to the list, so a correction can swap it
 
   // ---------- Camera ----------
   async function startCamera() {
@@ -354,6 +355,7 @@
     guide.classList.add('found');
     setGuide(c.name);
     try { navigator.vibrate?.(60); } catch {}
+    addToList(c, 1); lastAdded = c.id;
     show(c, list);
     if (unsure && list.length > 1) showChoices(list.slice(1), 'Not right? Other matches');
   }
@@ -474,6 +476,7 @@
     const prices = (c.prices || []).slice(0, 6).map(p => `<div class="stat"><b>${money(p.market ?? p.low)}</b><span>${esc(p.label)}${p.market != null && p.low != null ? ' · low ' + money(p.low) : p.market == null ? ' · lowest' : ' · market'}</span></div>`).join('');
     $('result').innerHTML = `
       <div class="card">${img}<div>${tags}<p class="name">${esc(c.name)}</p><p class="sub">${esc(sub)}</p></div></div>
+      ${qtyBlock(c)}
       ${prices ? `<div class="prices">${prices}</div>` : ''}
       <p class="note">${esc(c.priceNote || '')}</p>
       ${lastRead ? `<p class="note">I read: ${esc(lastRead)}</p>` : ''}
@@ -488,10 +491,12 @@
     $('sheet').hidden = false;
     $('soldToggle').addEventListener('change', () => show(current, currentList, true));
     $('nextBtn').addEventListener('click', nextCard);
+    $('result').querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => { addToList(c, +b.dataset.q); show(c, currentList, true); }));
     if ($('claudeBtn')) $('claudeBtn').addEventListener('click', () => copyForClaude(c));
     $('wrongBtn').addEventListener('click', () => showChoices(currentList.filter(x => x !== current), 'Other matches'));
     document.body.classList.add('has-result');
     loadHelperPrices(c);
+    loadRbPrices(c);
     if (quiet) { saveHistory(c); return; }
     $('sheet').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
     saveHistory(c);
@@ -500,12 +505,18 @@
   function showChoices(list, title) {
     const items = list.slice(0, 8).map((c, i) => `<button data-i="${i}">${c.image ? `<img src="${esc(c.image)}" alt="" referrerpolicy="no-referrer">` : '<img alt="">'}<div><b>${esc(c.name)}</b><span>${esc([c.game, c.set, c.number].filter(Boolean).join(' · '))}</span></div></button>`).join('');
     $('choices').innerHTML = `<h3>${esc(title)}</h3>${items || '<p class="note">No other matches. Try typing the name above, or pick the game first.</p>'}`;
-    $('choices').querySelectorAll('button[data-i]').forEach(b => b.addEventListener('click', () => show(list[+b.dataset.i], [list[+b.dataset.i], ...currentList.filter(x => x !== list[+b.dataset.i])])));
+    $('choices').querySelectorAll('button[data-i]').forEach(b => b.addEventListener('click', () => {
+      const pick = list[+b.dataset.i];
+      // The scan added the wrong card to the list: move that count to the one picked.
+      if (lastAdded && lastAdded !== pick.id) { addToList({ id: lastAdded }, -1); addToList(pick, 1); lastAdded = pick.id; }
+      show(pick, [pick, ...currentList.filter(x => x !== pick)]);
+    }));
     $('sheet').hidden = false;
   }
 
   function nextCard() {
-    if (current) { ignoreId = current.id; ignoreUntil = Date.now() + 5000; }
+    lastAdded = null;
+    if (current) { ignoreId = current.id; ignoreUntil = Date.now() + 2500; }
     $('sheet').hidden = true;
     document.body.classList.remove('has-result');
     window.scrollTo({ top: 0 });
@@ -530,12 +541,126 @@
       $('choices').innerHTML = ''; $('sheet').hidden = false;
       setGuide('Paused'); return;
     }
-    currentThumb = ''; lastRead = ''; shotDone(false);
+    currentThumb = ''; lastRead = ''; shotDone(false); lastAdded = null;
     show(res.cards[0], res.cards);
     addTcgLink(res.cards[0]);
     if (res.cards.length > 1 && !res.confident) showChoices(res.cards.slice(1), 'Did you mean');
     setGuide('Paused. Tap Resume to scan');
   }
+
+  // ---------- Riftbound prices (saved daily into riftbound-prices.json by a GitHub Action) ----------
+  let rbIndex = null;
+  const numKey = v => String(v || '').split('/')[0].toLowerCase().replace(/\*/g, 'star').replace(/[^a-z0-9]/g, '').replace(/(^|[a-z])0+(\d)/g, '$1$2');
+  const flatName = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+  function rbPrices() {
+    if (!rbIndex) rbIndex = fetch('riftbound-prices.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || !Array.isArray(d.products)) return null;
+      const sets = (window.RIFTBOUND_DATA && window.RIFTBOUND_DATA.sets) || {};
+      // Which of our set codes each TCGplayer group is.
+      const groupSet = d.groups.map(([, name, abbr]) => {
+        const a = String(abbr || '').toLowerCase();
+        if (sets[a]) return a;
+        const n = flatName(name);
+        const hit = Object.entries(sets).filter(([, sn]) => n.includes(flatName(sn))).sort((x, y) => y[1].length - x[1].length)[0];
+        return hit ? hit[0] : a;
+      });
+      const map = new Map(), names = new Map();
+      const put = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+      for (const [gi, id, name, number, rows] of d.products) {
+        const set = groupSet[gi], v = { id, name, rows };
+        let n = numKey(number);
+        if (set && n.startsWith(set) && /\d/.test(n.charAt(set.length))) n = n.slice(set.length); // "OGN-270" style numbers
+        put(map, set + '|' + n, v);
+        put(names, set + '|' + flatName(String(name).split(/\s[-(]/)[0]), v);
+      }
+      return { map, names, updated: d.updated };
+    }).catch(() => null);
+    return rbIndex;
+  }
+  function priceFromRb(c, idx) {
+    if (!idx || !c.rbCode) return false;
+    const i = c.rbCode.indexOf('-');
+    const list = idx.map.get(c.rbCode.slice(0, i) + '|' + numKey(c.rbCode.slice(i + 1))) || [];
+    const want = flatName(c.name.split(',')[0]);
+    let hit = list.find(p => flatName(p.name).includes(want)) || (list.length === 1 ? list[0] : null);
+    if (!hit) { const byName = idx.names.get(c.rbCode.slice(0, i) + '|' + want) || []; if (byName.length === 1) hit = byName[0]; }
+    if (!hit) return false;
+    c.prices = hit.rows.map(([label, market, low, mid]) => ({ label, market: market ?? mid ?? null, low: low ?? null })).filter(p => p.market != null || p.low != null);
+    const day = String(idx.updated || '').slice(0, 10);
+    c.priceNote = c.prices.length ? `TCGplayer prices${day ? ', as of ' + day : ''}` : 'No TCGplayer sales price yet for this card.';
+    c.tcgId = String(hit.id); c.tcgUrl = 'https://www.tcgplayer.com/product/' + encodeURIComponent(hit.id);
+    return true;
+  }
+  function loadRbPrices(c) {
+    if (c.game !== 'Riftbound' || c._rbTried || (c.prices || []).length) return;
+    c._rbTried = true;
+    rbPrices().then(idx => {
+      if (!priceFromRb(c, idx)) {
+        c.priceNote = 'No saved TCGplayer price for this card yet. Tap Get prices with Claude.';
+        if (current === c) show(c, currentList, true);
+        return;
+      }
+      updateListCard(c);
+      if (current === c) show(c, currentList, true);
+    });
+  }
+
+  // ---------- My cards: a running list with quantities and a total ----------
+  const unitPrice = c => { const p = (c.prices || []).find(x => x.market != null || x.low != null); return p ? (p.market ?? p.low) : null; };
+  function slim(c) { const k = { ...c }; delete k._score; delete k._rbTried; delete k._tcgTried; delete k._helperTried; return k; }
+  function loadList() { try { return JSON.parse(localStorage.getItem(LKEY)) || []; } catch { return []; } }
+  function saveList(l) { try { localStorage.setItem(LKEY, JSON.stringify(l)); } catch {} renderList(); }
+  function qtyOf(id) { const e = loadList().find(x => x.card.id === id); return e ? e.qty : 0; }
+  function addToList(c, n) {
+    const l = loadList();
+    let e = l.find(x => x.card.id === c.id);
+    if (!e) { if (n <= 0 || !c.name) return; e = { card: slim(c), qty: 0, thumb: c.image ? '' : currentThumb }; l.unshift(e); }
+    else if (n > 0 && c.name) e.card = slim(c);
+    e.qty = Math.max(0, e.qty + n);
+    saveList(l.filter(x => x.qty > 0));
+  }
+  function updateListCard(c) {
+    const l = loadList(); const e = l.find(x => x.card.id === c.id);
+    if (e) { e.card = slim(c); saveList(l); }
+  }
+  function qtyBlock(c) {
+    const q = qtyOf(c.id), u = unitPrice(c);
+    return `<div class="qty"><span>In your list</span><button class="step" data-q="-1" aria-label="One less">−</button><b>${q}</b><button class="step" data-q="1" aria-label="One more">+</button>
+      <span class="each">${u != null ? `${money(u)} each${q > 1 ? ' · ' + money(u * q) : ''}` : 'No price yet'}</span></div>`;
+  }
+  function renderList() {
+    const l = loadList();
+    $('mylist').hidden = !l.length;
+    let total = 0, count = 0, missing = 0;
+    $('listRows').innerHTML = l.map((x, i) => {
+      const u = unitPrice(x.card); count += x.qty;
+      if (u != null) total += u * x.qty; else missing += x.qty;
+      const src = x.card.image || (/^data:image\/jpeg;base64,/.test(x.thumb || '') ? x.thumb : '');
+      return `<div class="lrow"><button class="open" data-i="${i}">${src ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer">` : '<img alt="">'}<div><b>${esc(x.card.name)}</b><span>${esc([x.card.game, x.card.number].filter(Boolean).join(' · '))}</span><span>${u != null ? `${money(u)} × ${x.qty} = <strong>${money(u * x.qty)}</strong>` : `× ${x.qty} · no price yet`}</span></div></button>
+        <div class="steps"><button class="step" data-i="${i}" data-n="1" aria-label="One more ${esc(x.card.name)}">+</button><b>${x.qty}</b><button class="step" data-i="${i}" data-n="-1" aria-label="One less ${esc(x.card.name)}">−</button></div></div>`;
+    }).join('');
+    $('listTotal').innerHTML = `<span>${count} card${count === 1 ? '' : 's'}</span><b>${money(total)}</b>${missing ? `<span class="note">${missing} without a price aren’t counted</span>` : ''}`;
+    // Fill in Riftbound prices for cards saved before the price file had them.
+    if (l.some(x => x.card.game === 'Riftbound' && !(x.card.prices || []).length && x.card.rbCode && !x._checked)) {
+      rbPrices().then(idx => {
+        if (!idx) return;
+        const l2 = loadList(); let changed = false;
+        for (const x of l2) if (x.card.game === 'Riftbound' && !(x.card.prices || []).length && x.card.rbCode) { x._checked = true; if (priceFromRb(x.card, idx)) changed = true; }
+        if (changed) saveList(l2);
+      });
+    }
+  }
+  $('listRows').addEventListener('click', e => {
+    const step = e.target.closest('button.step');
+    const l = loadList();
+    if (step) { const x = l[+step.dataset.i]; if (x) addToList(x.card, +step.dataset.n); if (current && x && current.id === x.card.id) show(current, currentList, true); return; }
+    const open = e.target.closest('button.open'); if (!open) return;
+    const x = l[+open.dataset.i]; if (!x) return;
+    pause('Paused. Tap Resume to scan');
+    currentThumb = x.thumb || ''; lastRead = ''; shotDone(false); lastAdded = null;
+    show(x.card, [x.card]);
+  });
+  $('clearList').addEventListener('click', () => { if (confirm('Clear every card from your list?')) { saveList([]); if (current) show(current, currentList, true); } });
 
   // ---------- History ----------
   function loadHistory() { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch { return []; } }
@@ -576,6 +701,7 @@
   $('searchForm').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); typedSearch($('q').value); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && scanning && !busy) loop(); });
   renderHistory();
+  renderList();
   if (typeof Tesseract === 'undefined') showStart('The card reader didn’t load. Check your connection and reload the page.', false);
   else startCamera();
 })();
