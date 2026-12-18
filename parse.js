@@ -85,7 +85,7 @@
     const f = extractCodes(text || '').fraction;
     if (f) add(f.number, f.total);
     const t = String(text || '').replace(/[—–]/g, '-');
-    for (const m of t.matchAll(/(?:^|[^A-Za-z0-9])([A-Z]{0,3})([0-9OIlSBZ%V\\|/]{4,9})(?=$|[^A-Za-z0-9])/g)) {
+    for (const m of t.matchAll(/(?:^|[^A-Za-z0-9])([A-Z]{0,3})([0-9OoIilSsBZ%V\\|/]{4,9})(?=$|[^A-Za-z0-9])/g)) {
       const pre = m[1], r = fixDigits(m[2].replace(/[%V\\|]/g, '/'));
       if (r.includes('/')) {
         const [a, b] = r.split('/');

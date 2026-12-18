@@ -239,10 +239,38 @@
     return data;
   }
 
+  // The card cut out of a still, or null when its edges can't be found (or it fills the still already).
+  function cardOnly(src) {
+    const F = window.CardFind;
+    if (!F) return null;
+    try {
+      const k = Math.min(1, 480 / src.height);
+      const s = document.createElement('canvas');
+      s.width = Math.max(1, Math.round(src.width * k)); s.height = Math.max(1, Math.round(src.height * k));
+      const x = s.getContext('2d', { willReadFrequently: true });
+      x.drawImage(src, 0, 0, s.width, s.height);
+      const d = x.getImageData(0, 0, s.width, s.height).data, n = s.width * s.height;
+      const g = new Uint8Array(n);
+      for (let i = 0; i < n; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+      const r = F.find(g, s.width, s.height);
+      if (!r) return null;
+      const m = 0.01, x0 = Math.max(0, r.x - m), y0 = Math.max(0, r.y - m);
+      const w = Math.min(1 - x0, r.w + 2 * m), h = Math.min(1 - y0, r.h + 2 * m);
+      const c = document.createElement('canvas');
+      c.width = Math.round(src.width * w); c.height = Math.round(src.height * h);
+      c.getContext('2d').drawImage(src, src.width * x0, src.height * y0, src.width * w, src.height * h, 0, 0, c.width, c.height);
+      return c;
+    } catch { return null; }
+  }
+
   // Read a still: the whole card for any text, then the strips where names and numbers sit.
   // whole = a photo where the card's position isn't known.
   async function readStill(src, whole) {
     const game = $('game').value;
+    // Find the card's own edges and read from it alone, so the name bar and the number are
+    // where the strips expect them even when the card is held smaller than the frame.
+    const card = cardOnly(src);
+    if (card) { src = card; whole = false; }
     const all = await ocr(fit(src, whole ? 1800 : 1400), 3);
     let text = all.text || '';
     // On Auto, work out the game from the card's own text, fresh on every scan.
@@ -255,6 +283,11 @@
       .sort((a, b) => b.h - a.h)
       .slice(0, 4);
     const big = bigLines.map(l => l.n), bigRaw = bigLines.map(l => l.raw);
+    // On a Pokémon card the name sits on the line with the HP; attack names don't, so that line comes first.
+    const hpLine = (all.lines || []).map(l => (l.text || '').trim())
+      .map(t => t.match(/^(.*?)\b(?:H\s*P\s*[0-9OoIl|]{2,3}|[0-9OoIl|]{2,3}\s*H\s*P)\b/))
+      .map(m => m && m[1].replace(/\b(basic|stage\s*[12il]?)\b/gi, ' ').replace(/[^A-Za-zÀ-ÿ' .-]/g, ' ').replace(/\s+/g, ' ').trim())
+      .find(t => t && t.length >= 3) || '';
     const names = [];
     // Text from the strips where the name is printed, for checking against the game's card list.
     const focus = [];
@@ -279,7 +312,10 @@
         names.push(P.extractName(nameText));
       }
     }
-    focus.push(...bigRaw);
+    if (hpLine) { focus.splice(focus.length ? 1 : 0, 0, hpLine); names.unshift(hpLine); }
+    // Big lines that look like attacks ("Poison Jab 30") count less than the name bar, so they go last.
+    const attack = t => /\b\d{2,3}\s*[+x×]?\s*$/.test(t) && !/\bH\s*P\b/i.test(t);
+    focus.push(...bigRaw.filter(t => !attack(t)), ...bigRaw.filter(attack));
     names.push(...big);
     const seen = new Set();
     const candidates = names.filter(n => n && n.length >= 3 && !seen.has(P.norm(n)) && seen.add(P.norm(n)));
@@ -493,11 +529,15 @@
       if (game === 'pokemon' || (game === 'auto' && !codes.riftbound)) {
         // Try each way the small number could be read; keep the one that's a real card with this name.
         let r = null;
-        for (const g of [...P.fractionGuesses(codeText), ...P.fractionGuesses(text)]) {
+        const guesses = [...P.fractionGuesses(codeText), ...P.fractionGuesses(text)];
+        for (const g of guesses) {
           const x = N.pokemon({ focus, fraction: g });
           if (x && x.fraction && x.confident) { r = x; break; }
         }
         if (!r) r = N.pokemon({ focus, fraction: null });
+        // The name is sure but no number matched exactly ("051/088" read as "os1/008"):
+        // put first the printing of that name whose number is closest to what was read.
+        if (r && !r.fraction && r.confident && guesses.length) r = closestPrinting(r, guesses);
         // On Auto, only when the card list is sure, since the card may be from another game.
         if (!r || (game === 'auto' && !(r.confident && (r.fraction || r.score >= 0.9)))) return null;
         return { ...r, game: 'pokemon' };
@@ -511,6 +551,27 @@
       }
     } catch {}
     return null;
+  }
+
+  function closestPrinting(r, guesses) {
+    const dist = (a, b) => {
+      a = String(a); b = String(b);
+      const m = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+      for (let j = 1; j <= b.length; j++) m[0][j] = j;
+      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+        m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      return m[a.length][b.length];
+    };
+    const pad = v => String(v).replace(/^0+(?=\d)/, '').padStart(3, '0');
+    const scored = r.cards.map(c => {
+      const own = pad(c._localId) + '/' + pad(c._total || '');
+      return { c, d: Math.min(...guesses.map(g => dist(own, pad(g.number) + '/' + pad(g.total)))) };
+    }).sort((a, b) => a.d - b.d);
+    const [a, b] = scored;
+    // Only when one printing is clearly closest and no more than two digits off.
+    if (!a || a.d > 2 || (b && b.d <= a.d)) return r;
+    const [n, t] = a.c.number.split('/');
+    return { ...r, cards: [a.c, ...scored.slice(1).map(x => x.c)], fraction: { number: n, total: t || '' } };
   }
 
   // Use the on-phone Riftbound list when the game is Riftbound, or on Auto when a Riftbound
