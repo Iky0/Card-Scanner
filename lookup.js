@@ -74,6 +74,9 @@
     if ((!Array.isArray(list) || !list.length) && stem.length >= 4 && stem !== name) {
       list = await getJSON('https://api.tcgdex.net/v2/en/cards?name=' + encodeURIComponent(stem) + '&pagination:itemsPerPage=250');
     }
+    // TCG Pocket cards (series "tcgp", sets like A1a or P-A) are digital only and have no TCGplayer listing.
+    const pocket = c => /\/tcgp\//i.test(c.image || '') || /^(?:[AB]\d+[a-z]?|P-[A-Z])-/.test(c.id || '');
+    if (Array.isArray(list)) list = list.filter(c => !pocket(c));
     if (!Array.isArray(list) || !list.length) return [];
     let pool = list;
     if (fraction) {
@@ -86,7 +89,7 @@
       .sort((a, b) => b.s - a.s)
       .slice(0, fraction ? 8 : 4);
     const full = (await Promise.all(pool.map(({ c }) => getJSON('https://api.tcgdex.net/v2/en/cards/' + encodeURIComponent(c.id)).catch(() => null))))
-      .filter(Boolean).map(fromTcgdex);
+      .filter(c => c && c.set?.serie?.id !== 'tcgp' && !pocket(c)).map(fromTcgdex);
     if (fraction) {
       const tot = String(fraction.total).replace(/^0+/, '');
       const hit = full.filter(c => String(c._total || '') === tot);

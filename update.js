@@ -1,7 +1,7 @@
 // Tells the page when a newer version of the site is live, and offers a Refresh that skips old cached files.
 // BUILT is set by tools/bump_version.py, which also writes version.json. Run it before each code change is pushed.
 (() => {
-  const BUILT = '20261218-63a2c91ade';
+  const BUILT = '20261218-5f54aa98a2';
   const EVERY = 5 * 60 * 1000;
   let shown = '', dismissed = '', last = 0, checking = false;
 

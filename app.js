@@ -549,6 +549,7 @@
     setGuide(c.name);
     try { navigator.vibrate?.(60); } catch {}
     addToList(c, 1); lastAdded = c.id;
+    if (!qtyOf(c.id)) addToList(c, 1);
     show(c, list);
     if (unsure && list.length > 1) showChoices(list.slice(1), 'Not right? Other matches');
   }
@@ -809,7 +810,16 @@
   const unitPrice = c => { const p = (c.prices || []).find(x => x.market != null || x.low != null); return p ? (p.market ?? p.low) : null; };
   function slim(c) { const k = { ...c }; delete k._score; delete k._rbTried; delete k._tcgTried; delete k._helperTried; return k; }
   function loadList() { try { return JSON.parse(localStorage.getItem(LKEY)) || []; } catch { return []; } }
-  function saveList(l) { try { localStorage.setItem(LKEY, JSON.stringify(l)); } catch {} renderList(); }
+  // If the phone's storage for this site is full, make room by trimming recent scans, then try again.
+  function saveList(l) {
+    const data = JSON.stringify(l);
+    try { localStorage.setItem(LKEY, data); }
+    catch {
+      try { const h = JSON.parse(localStorage.getItem(HKEY) || '[]').slice(0, 8).map(x => ({ ...x, thumb: '' })); localStorage.setItem(HKEY, JSON.stringify(h)); } catch {}
+      try { localStorage.setItem(LKEY, data); } catch { try { localStorage.removeItem(HKEY); localStorage.setItem(LKEY, data); } catch {} }
+    }
+    renderList();
+  }
   function qtyOf(id) { const e = loadList().find(x => x.card.id === id); return e ? e.qty : 0; }
   function addToList(c, n) {
     const l = loadList();
@@ -868,7 +878,7 @@
       const keep = { ...c }; delete keep._score;
       const h = loadHistory().filter(x => x.card.id !== c.id);
       h.unshift({ card: keep, thumb: c.image ? '' : currentThumb, at: Date.now() });
-      localStorage.setItem(HKEY, JSON.stringify(h.slice(0, 30)));
+      localStorage.setItem(HKEY, JSON.stringify(h.slice(0, 20)));
     } catch {}
     renderHistory();
   }
