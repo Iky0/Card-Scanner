@@ -20,7 +20,7 @@ To update the site later, upload the changed files to the same repository again.
 ## Using it
 
 - Hold one card inside the frame, or lay it flat on a table and hold the phone over it. Once the picture is still for a moment, the page snaps a full-size picture on its own (the screen flashes) and reads that. It keeps snapping every few seconds until it finds the card, and the frame turns pink when it does.
-- **Snap now** takes the picture straight away. **Use a photo** reads a picture from your camera roll or the camera app, which is the sharpest option.
+- The gold button takes the picture straight away. The ⋯ button opens the game picker, a box to type a card name, and **Use a photo**, which reads a picture from your camera roll (the sharpest option). The left button pauses; tap the frame to scan again.
 - The game picker starts on **Auto** every time. Auto works out each card's game from its own text (set codes like `OGN • 270/298` or `LOB-EN005`, and words like HP, Weakness, Instant, ATK/DEF, Lorcana's ink, One Piece's DON!!), so you can scan a Pokémon card and then a Riftbound card without changing anything. The result shows the game it picked. Pick a game yourself only if Auto keeps getting it wrong; that choice lasts until you reload the page.
 - **Scan next card** goes on to the next card. **Not this card** shows other matches.
 - Type a name in the search box if a card won't scan.
@@ -41,7 +41,7 @@ For every game, you get a TCGplayer button and eBay buttons for graded copies (A
 
 ## Prices with Claude (no keys)
 
-Each result has a **Get prices with Claude** button. It copies the card's name and opens your Claude "Card scanner" page, set as `claudePage` in `config.js`. Paste the name into that page's search box and Claude looks up TCGplayer and graded eBay prices, Riftbound included. You need to be signed in to Claude. Leave `claudePage` empty to hide the button.
+Each result has an **Ask Claude** link (under Listings and graded, or next to "No price yet"). It copies the card's name and opens your Claude "Card scanner" page, set as `claudePage` in `config.js`. Paste the name into that page's search box and Claude looks up TCGplayer and graded eBay prices, Riftbound included. You need to be signed in to Claude. Leave `claudePage` empty to hide the link.
 
 ## Price helper (Riftbound prices and graded eBay prices)
 

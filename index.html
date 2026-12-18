@@ -6,13 +6,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Card Scan">
-<meta name="theme-color" content="#0a2540">
+<meta name="theme-color" content="#0b0b0c">
 <title>Card scanner</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -21,10 +21,24 @@
     <video id="video" playsinline muted autoplay></video>
     <div id="flash"></div>
     <div id="guide"><div id="shot" hidden><img id="shotImg" alt="The card you snapped"><div class="scanline"></div></div><span id="guideText">Starting camera…</span></div>
-    <div id="topbar">
-      <h1>Card <b>scanner</b></h1>
+    <div id="topbar"><h1>Card scan</h1></div>
+    <div id="readout" aria-live="polite"></div>
+    <div id="startBox" hidden>
+      <p id="startMsg">Tap to turn on the camera.</p>
+      <button class="btn" id="startBtn">Start camera</button>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button class="icon" id="pauseBtn" aria-label="Pause"></button>
+    <button class="shutter" id="snapBtn" aria-label="Snap now"><span></span></button>
+    <button class="icon" id="menuBtn" aria-label="More options" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+  </div>
+
+  <div id="menu" hidden>
+    <label class="field"><span>Game</span>
       <select id="game" aria-label="Card game">
-        <option value="auto">Auto (any game)</option>
+        <option value="auto">Auto</option>
         <option value="pokemon">Pokémon</option>
         <option value="mtg">Magic</option>
         <option value="ygo">Yu-Gi-Oh!</option>
@@ -34,43 +48,30 @@
         <option value="digimon">Digimon</option>
         <option value="other">Other</option>
       </select>
-    </div>
-    <div id="readout" aria-live="polite"></div>
-    <div id="startBox" hidden>
-      <p id="startMsg">Tap to turn on the camera.</p>
-      <button class="btn hot" id="startBtn">Start camera</button>
-    </div>
-  </div>
-
-  <div id="controls">
-    <div class="row3">
-      <button class="btn alt" id="pauseBtn">Pause</button>
-      <button class="btn hot" id="snapBtn">Snap now</button>
-      <label class="btn alt" for="photo">Use a photo</label>
-      <input type="file" id="photo" accept="image/*" hidden>
-    </div>
+    </label>
     <form id="searchForm">
-      <input type="search" id="q" placeholder="Or type a card name" aria-label="Card name" autocomplete="off">
-      <button class="btn alt" aria-label="Search">Search</button>
+      <input type="search" id="q" placeholder="Type a card name" aria-label="Card name" autocomplete="off">
+      <button class="btn line" aria-label="Search">Go</button>
     </form>
+    <label class="btn line wide" for="photo">Use a photo</label>
+    <input type="file" id="photo" accept="image/*" hidden>
   </div>
 
   <section id="sheet" hidden>
-    <div class="grab"></div>
     <div id="result"></div>
     <div id="choices"></div>
   </section>
 
   <section id="mylist" hidden>
-    <div class="lhead"><h2>My cards</h2><button class="btn alt small" id="clearList">Clear</button></div>
+    <div class="lhead"><h2>My cards</h2><button class="link" id="clearList">Clear</button></div>
     <div id="listRows"></div>
     <div id="listTotal"></div>
   </section>
 
-  <section id="history" hidden>
-    <h2>Recent scans</h2>
+  <details id="history" hidden>
+    <summary>Recent scans</summary>
     <div id="histList"></div>
-  </section>
+  </details>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>

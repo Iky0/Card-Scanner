@@ -340,7 +340,7 @@
     scanning = true; steady = 0; prevTiny = null; prevTop = ''; shotDone(false); lastSnap = Date.now() - 800;
     restarts = 0; darkSince = 0; lastRead = '';
     $('readout').textContent = '';
-    $('pauseBtn').textContent = 'Pause';
+    setPaused(false);
     guide.classList.remove('found', 'busy');
     // A read that got stuck (a lookup that never answered) shouldn't block scanning forever.
     if (busy && Date.now() - busySince > 20000) busy = false;
@@ -353,8 +353,16 @@
   }
   function pause(msg) {
     scanning = false;
-    $('pauseBtn').textContent = 'Resume';
+    setPaused(true);
     if (msg) setGuide(msg);
+  }
+  const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.5" height="14" rx="1"/><rect x="14" y="5" width="3.5" height="14" rx="1"/></svg>';
+  const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a.8.8 0 0 0 1.2.7l10.4-6.5a.8.8 0 0 0 0-1.4L9.2 4.8A.8.8 0 0 0 8 5.5z"/></svg>';
+  function setPaused(p) {
+    const b = $('pauseBtn');
+    b.innerHTML = p ? PLAY_SVG : PAUSE_SVG;
+    b.setAttribute('aria-label', p ? 'Resume scanning' : 'Pause');
+    document.body.classList.toggle('paused', p);
   }
   function setGuide(t) { $('guideText').textContent = t; }
 
@@ -529,8 +537,9 @@
   }
 
   function failSheet(msg) {
-    pause('Paused. Tap Resume to scan');
-    $('result').innerHTML = `<p class="err">${esc(msg)}</p>`;
+    pause('Paused · tap to scan');
+    $('result').innerHTML = `<p class="err">${esc(msg)}</p><div class="actions"><button class="btn" id="nextBtn">Try again</button></div>`;
+    $('nextBtn').addEventListener('click', nextCard);
     $('choices').innerHTML = ''; $('sheet').hidden = false;
   }
 
@@ -635,7 +644,7 @@
   }
   function copyForClaude(c) {
     const text = claudeText(c);
-    const done = ok => { const n = $('claudeNote'); if (n) n.textContent = ok ? `Copied “${text}”. Paste it into the search box on your Claude page.` : `Type “${text}” into the search box on your Claude page.`; };
+    const done = ok => { const n = $('claudeNote'); if (n) n.textContent = ok ? `Copied “${text}”. Paste it on your Claude page.` : `Type “${text}” on your Claude page.`; };
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => done(true), () => done(oldCopy(text))); }
       else done(oldCopy(text));
@@ -652,31 +661,38 @@
 
   // ---------- Result ----------
   function show(c, list = [c], quiet = false) {
+    const keepOpen = quiet && current === c && !!document.querySelector('#result details.more[open]');
     current = c; currentList = list;
     const sold = !!$('soldToggle')?.checked;
     const img = c.image ? `<img src="${esc(c.image)}" alt="${esc(c.name)}" referrerpolicy="no-referrer">` : (currentThumb ? `<img src="${esc(currentThumb)}" alt="">` : '<img alt="">');
-    const tags = [c.game && ($('game').value === 'auto' ? c.game + ' · auto' : c.game), c.rarity].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('');
-    const sub = [c.set, c.number ? '#' + c.number : ''].filter(Boolean).join(' · ');
-    const prices = (c.prices || []).slice(0, 6).map(p => `<div class="stat"><b>${money(p.market ?? p.low)}</b><span>${esc(p.label)}${p.market != null && p.low != null ? ' · low ' + money(p.low) : p.market == null ? ' · lowest' : ' · market'}</span></div>`).join('');
+    const where = [c.game, c.set, c.number ? '#' + c.number : ''].filter(Boolean).join(' · ');
+    const ps = (c.prices || []).filter(p => (p.market ?? p.low) != null);
+    const main = ps[0];
+    const ask = CLAUDE_PAGE ? `<a class="askClaude" href="${esc(CLAUDE_PAGE)}" target="_blank" rel="noopener">Ask Claude</a>` : '';
+    const price = main ? `<p class="price">${money(main.market ?? main.low)}</p>` : `<p class="price none">No price yet${ask ? ' · ' + ask : ''}</p>`;
+    const others = ps.slice(1, 4).map(p => `${esc(p.label)} ${money(p.market ?? p.low)}`).join(' · ');
+    const altLine = main && (ps.length > 1 || (main.label && main.label !== 'Normal')) ? `<p class="alt-prices">${esc(main.label || '')}${others ? ' · ' + others : ''}</p>` : '';
     $('result').innerHTML = `
-      <div class="card">${img}<div>${tags}<p class="name">${esc(c.name)}</p><p class="sub">${esc(sub)}</p></div></div>
+      <div class="card">${img}<div><p class="game">${esc(where)}</p><p class="name">${esc(c.name)}</p>${price}${altLine}</div></div>
+      <p class="note" id="claudeNote"></p>
       ${qtyBlock(c)}
-      ${prices ? `<div class="prices">${prices}</div>` : ''}
-      <p class="note">${esc(c.priceNote || '')}</p>
-      ${lastRead ? `<p class="note">I read: ${esc(lastRead)}</p>` : ''}
-      <a class="btn alt" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">See listings on TCGplayer</a>
-      ${CLAUDE_PAGE ? `<a class="btn claude" id="claudeBtn" href="${esc(CLAUDE_PAGE)}" target="_blank" rel="noopener">Get prices with Claude</a><p class="note" id="claudeNote">Copies the card's name and opens your Claude card scanner. Paste it into the search box there.</p>` : ''}
-      <h3>Graded copies on eBay</h3>
-      ${HELPER ? '<div id="ebayBox"><p class="note">Loading graded prices…</p></div><p class="note">Or search eBay yourself:</p>' : ''}
-      <label class="toggle"><input type="checkbox" id="soldToggle" ${sold ? 'checked' : ''}> Sold listings</label>
-      <div class="chips">${GRADES.map(g => `<a href="${esc(L.ebayGraded(c, g, sold))}" target="_blank" rel="noopener">${esc(g || 'All graded')}</a>`).join('')}</div>
-      <div class="row"><button class="btn hot" id="nextBtn">Scan next card</button><button class="btn alt" id="wrongBtn">Not this card</button></div>`;
+      <div class="actions"><button class="btn" id="nextBtn">Scan next card</button><button class="link" id="wrongBtn">Wrong card?</button></div>
+      <details class="more"><summary>Listings and graded</summary>
+        <div class="links"><a class="btn line" href="${esc(c.tcgUrl)}" target="_blank" rel="noopener">TCGplayer</a>${CLAUDE_PAGE ? `<a class="btn line askClaude" href="${esc(CLAUDE_PAGE)}" target="_blank" rel="noopener">Ask Claude</a>` : ''}</div>
+        ${!main && c.priceNote ? `<p class="note">${esc(c.priceNote)}</p>` : ''}
+        <h3>Graded on eBay</h3>
+        ${HELPER ? '<div id="ebayBox"><p class="note">Loading graded prices…</p></div>' : ''}
+        <label class="toggle"><input type="checkbox" id="soldToggle" ${sold ? 'checked' : ''}> Sold listings</label>
+        <div class="chips">${GRADES.map(g => `<a href="${esc(L.ebayGraded(c, g, sold))}" target="_blank" rel="noopener">${esc(g || 'All')}</a>`).join('')}</div>
+        ${lastRead ? `<p class="note">Read: ${esc(lastRead)}</p>` : ''}
+      </details>`;
+    if (keepOpen) document.querySelector('#result details.more').open = true;
     if (!quiet) $('choices').innerHTML = '';
     $('sheet').hidden = false;
     $('soldToggle').addEventListener('change', () => show(current, currentList, true));
     $('nextBtn').addEventListener('click', nextCard);
     $('result').querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => { addToList(c, +b.dataset.q); show(c, currentList, true); }));
-    if ($('claudeBtn')) $('claudeBtn').addEventListener('click', () => copyForClaude(c));
+    $('result').querySelectorAll('.askClaude').forEach(a => a.addEventListener('click', () => copyForClaude(c)));
     $('wrongBtn').addEventListener('click', () => showChoices(currentList.filter(x => x !== current), 'Other matches'));
     document.body.classList.add('has-result');
     loadHelperPrices(c);
@@ -688,7 +704,7 @@
 
   function showChoices(list, title) {
     const items = list.slice(0, 8).map((c, i) => `<button data-i="${i}">${c.image ? `<img src="${esc(c.image)}" alt="" referrerpolicy="no-referrer">` : '<img alt="">'}<div><b>${esc(c.name)}</b><span>${esc([c.game, c.set, c.number].filter(Boolean).join(' · '))}</span></div></button>`).join('');
-    $('choices').innerHTML = `<h3>${esc(title)}</h3>${items || '<p class="note">No other matches. Try typing the name above, or pick the game first.</p>'}`;
+    $('choices').innerHTML = `<h3>${esc(title)}</h3>${items || '<p class="note">No other matches. Type the name from the ⋯ menu.</p>'}`;
     $('choices').querySelectorAll('button[data-i]').forEach(b => b.addEventListener('click', () => {
       const pick = list[+b.dataset.i];
       // The scan added the wrong card to the list: move that count to the one picked.
@@ -729,7 +745,7 @@
     show(res.cards[0], res.cards);
     addTcgLink(res.cards[0]);
     if (res.cards.length > 1 && !res.confident) showChoices(res.cards.slice(1), 'Did you mean');
-    setGuide('Paused. Tap Resume to scan');
+    setGuide('Paused · tap to scan');
   }
 
   // ---------- Riftbound prices (saved daily into riftbound-prices.json by a GitHub Action) ----------
@@ -808,9 +824,8 @@
     if (e) { e.card = slim(c); saveList(l); }
   }
   function qtyBlock(c) {
-    const q = qtyOf(c.id), u = unitPrice(c);
-    return `<div class="qty"><span>In your list</span><button class="step" data-q="-1" aria-label="One less">−</button><b>${q}</b><button class="step" data-q="1" aria-label="One more">+</button>
-      <span class="each">${u != null ? `${money(u)} each${q > 1 ? ' · ' + money(u * q) : ''}` : 'No price yet'}</span></div>`;
+    const q = qtyOf(c.id);
+    return `<div class="qty"><span>Count</span><button class="step" data-q="-1" aria-label="One less">−</button><b>${q}</b><button class="step" data-q="1" aria-label="One more">+</button></div>`;
   }
   function renderList() {
     const l = loadList();
@@ -840,7 +855,7 @@
     if (step) { const x = l[+step.dataset.i]; if (x) addToList(x.card, +step.dataset.n); if (current && x && current.id === x.card.id) show(current, currentList, true); return; }
     const open = e.target.closest('button.open'); if (!open) return;
     const x = l[+open.dataset.i]; if (!x) return;
-    pause('Paused. Tap Resume to scan');
+    pause('Paused · tap to scan');
     currentThumb = x.thumb || ''; lastRead = ''; shotDone(false); lastAdded = null;
     show(x.card, [x.card]);
   });
@@ -869,7 +884,7 @@
   $('histList').addEventListener('click', e => {
     const b = e.target.closest('button[data-i]'); if (!b) return;
     const x = loadHistory()[+b.dataset.i]; if (!x) return;
-    pause('Paused. Tap Resume to scan');
+    pause('Paused · tap to scan');
     currentThumb = x.thumb || ''; lastRead = ''; shotDone(false);
     show(x.card, [x.card]);
   });
@@ -881,11 +896,17 @@
   $('game').value = 'auto';
   $('game').addEventListener('change', () => { prevTop = ''; });
   $('snapBtn').addEventListener('click', () => { if (busy) { setGuide('Reading, one moment…'); return; } { busy = true; snap(true).catch(e => failSheet('Reader error: ' + (e?.message || e))).finally(() => { busy = false; if (scanning) loop(); }); } });
-  $('photo').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) readPhoto(f); });
+  $('photo').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { setMenu(false); readPhoto(f); } });
   $('startBtn').addEventListener('click', startCamera);
-  $('pauseBtn').addEventListener('click', () => scanning ? pause('Paused') : ( $('sheet').hidden = true, document.body.classList.remove('has-result'), resume()));
-  $('searchForm').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); typedSearch($('q').value); });
+  const startAgain = () => nextCard();
+  $('pauseBtn').addEventListener('click', () => scanning ? pause('Paused · tap to scan') : startAgain());
+  guide.addEventListener('click', () => { if (!scanning && !busy && $('startBox').hidden) startAgain(); });
+  function setMenu(open) { $('menu').hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open)); }
+  $('menuBtn').addEventListener('click', () => setMenu($('menu').hidden));
+  $('game').addEventListener('change', () => setMenu(false));
+  $('searchForm').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); setMenu(false); typedSearch($('q').value); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && scanning) ensureCamera().then(() => { if (scanning && !busy) loop(); }); });
+  setPaused(false);
   renderHistory();
   renderList();
   if (typeof Tesseract === 'undefined') showStart('The card reader didn’t load. Check your connection and reload the page.', false);
