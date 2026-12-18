@@ -152,6 +152,8 @@
     const game = $('game').value;
     const all = await ocr(fit(src, whole ? 1800 : 1400), 3);
     let text = all.text || '';
+    // On Auto, work out the game from the card's own text, fresh on every scan.
+    const guess = game === 'auto' ? (P.detectGame(text).game || 'auto') : game;
     // The card's name is usually the biggest text on it.
     const big = (all.lines || [])
       .filter(l => (l.confidence ?? 100) > 35)
@@ -164,16 +166,18 @@
       const low = (await ocr(cut(src, BANDS.low, 1.5), 11)).text || '';
       text += '\n' + low;
       const c0 = P.extractCodes(low);
-      if (game === 'onepiece' || c0.onepiece) names.push(P.extractName(low.replace(/\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/g, '')));
-      if (game !== 'riftbound' && game !== 'other') {
-        const band = game === 'lorcana' ? BANDS.mid : BANDS.top;
+      if (guess === 'onepiece' || c0.onepiece) names.push(P.extractName(low.replace(/\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/g, '')));
+      if (guess !== 'riftbound' && guess !== 'other') {
+        const band = guess === 'lorcana' ? BANDS.mid : BANDS.top;
         names.push(P.extractName((await ocr(cut(src, band, 1), 7)).text || ''));
       }
     }
     names.push(...big);
     const seen = new Set();
     const candidates = names.filter(n => n && n.length >= 3 && !seen.has(P.norm(n)) && seen.add(P.norm(n)));
-    return { candidates, codes: P.extractCodes(text), text, lines: big };
+    const codes = P.extractCodes(text);
+    const detected = game === 'auto' ? P.detectGame(text, codes).game : '';
+    return { candidates, codes, text, lines: big, detected };
   }
 
   // Look the card up by its printed code and by each name the reader found, then rank everything.
@@ -278,14 +282,19 @@
     requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
   }
 
-  async function handleRead({ candidates, codes, text = '', lines = [] }, manual, thumb) {
+  async function handleRead({ candidates, codes, text = '', lines = [], detected = '' }, manual, thumb) {
     if (!scanning && !manual) return;
-    const game = $('game').value;
+    const picked = $('game').value;
+    // On Auto, use the game this card's text points to; if that finds nothing, try every game.
+    const game = picked === 'auto' && detected ? detected : picked;
     // Riftbound: match against the full card list on the phone first.
-    const rb = riftboundLocal(text, lines, codes, game);
+    // Even when the text looked like another game, a Riftbound number that agrees with the name wins.
+    const rb = riftboundLocal(text, lines, codes, game) || (picked === 'auto' && game !== 'auto' && game !== 'riftbound' ? riftboundLocal(text, lines, codes, 'auto', true) : null);
+    const GAME = { pokemon: 'Pokémon', mtg: 'Magic', ygo: 'Yu-Gi-Oh!', lorcana: 'Lorcana', riftbound: 'Riftbound', onepiece: 'One Piece', digimon: 'Digimon' };
+    const looks = picked === 'auto' && detected ? ` · looks like ${GAME[detected] || detected}` : '';
     if (rb) {
       const bits = [codes.riftbound && `${codes.riftbound.set.toUpperCase()} ${codes.riftbound.number}/${codes.riftbound.total}`, candidates[0] && `“${candidates[0]}”`].filter(Boolean);
-      $('readout').textContent = 'Read: ' + (bits.join(' · ') || 'card text');
+      $('readout').textContent = 'Read: ' + (bits.join(' · ') || 'card text') + (picked === 'auto' ? ' · Riftbound' : '');
       const top = rb.cards[0];
       if (!manual && top.id === ignoreId && Date.now() < ignoreUntil) { setGuide('Show the next card'); return; }
       prevTop = top.id; currentThumb = thumb; lastRead = bits.join(' · ');
@@ -297,14 +306,15 @@
       codes.riftbound && `${codes.riftbound.set.toUpperCase()} ${codes.riftbound.number}/${codes.riftbound.total}`,
       !codes.riftbound && codes.fraction && `${codes.fraction.number}/${codes.fraction.total}`,
       codes.mtgSet && `${codes.mtgSet.toUpperCase()} ${codes.mtgNumber || ''}`].filter(Boolean);
-    $('readout').textContent = bits.length ? 'Read: ' + bits.join(' · ') : 'Couldn’t read any text. Move closer, add light, or tilt away from glare.';
+    $('readout').textContent = bits.length ? 'Read: ' + bits.join(' · ') + looks : 'Couldn’t read any text. Move closer, add light, or tilt away from glare.';
     if (!bits.length) {
       if (manual) failSheet('Couldn’t read any text on that picture. Try more light, fill the frame with the card, or type the name.');
       else setGuide('Can’t read it yet, trying again…');
       return;
     }
     setGuide('Looking it up…');
-    const res = await lookupCandidates(candidates, codes, game);
+    let res = await lookupCandidates(candidates, codes, game);
+    if (!res.cards.length && game !== picked) res = await lookupCandidates(candidates, codes, picked);
     if (!scanning && !manual) return;
     const top = res.cards[0];
     if (!top) {
@@ -323,12 +333,12 @@
 
   // Use the on-phone Riftbound list when the game is Riftbound, or on Auto when a Riftbound
   // number was read or the name fits a Riftbound card very well.
-  function riftboundLocal(text, lines, codes, game) {
+  function riftboundLocal(text, lines, codes, game, codeOnly) {
     if (!window.RiftboundLocal || (game !== 'riftbound' && game !== 'auto')) return null;
     const code = codes.riftbound ? { set: codes.riftbound.set, number: codes.riftbound.number, total: codes.riftbound.total } : null;
     const r = RiftboundLocal.match({ text, lines, code });
     if (!r.cards.length) return null;
-    if (game === 'auto' && !(code && r.cards[0]._score >= 1) && !(r.confident && r.score >= 0.92)) return null;
+    if (game === 'auto' && !(code && r.cards[0]._score >= 1) && (codeOnly || !(r.confident && r.score >= 0.88))) return null;
     return r;
   }
   // The card list has no TCGplayer product ids, so ask Riftcodex for the exact listing in the background.
@@ -471,7 +481,7 @@
     current = c; currentList = list;
     const sold = !!$('soldToggle')?.checked;
     const img = c.image ? `<img src="${esc(c.image)}" alt="${esc(c.name)}" referrerpolicy="no-referrer">` : (currentThumb ? `<img src="${esc(currentThumb)}" alt="">` : '<img alt="">');
-    const tags = [c.game, c.rarity].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('');
+    const tags = [c.game && ($('game').value === 'auto' ? c.game + ' · auto' : c.game), c.rarity].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('');
     const sub = [c.set, c.number ? '#' + c.number : ''].filter(Boolean).join(' · ');
     const prices = (c.prices || []).slice(0, 6).map(p => `<div class="stat"><b>${money(p.market ?? p.low)}</b><span>${esc(p.label)}${p.market != null && p.low != null ? ' · low ' + money(p.low) : p.market == null ? ' · lowest' : ' · market'}</span></div>`).join('');
     $('result').innerHTML = `
@@ -692,8 +702,10 @@
 
   // ---------- Wiring ----------
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  try { const g = localStorage.getItem(GKEY); if (g) $('game').value = g; } catch {}
-  $('game').addEventListener('change', () => { try { localStorage.setItem(GKEY, $('game').value); } catch {} prevTop = ''; });
+  // Always start on Auto, so each scan decides its own game. Picking a game only lasts until the page reloads.
+  try { localStorage.removeItem(GKEY); } catch {}
+  $('game').value = 'auto';
+  $('game').addEventListener('change', () => { prevTop = ''; });
   $('snapBtn').addEventListener('click', () => { if (busy) { setGuide('Reading, one moment…'); return; } { busy = true; snap(true).catch(e => failSheet('Reader error: ' + (e?.message || e))).finally(() => { busy = false; if (scanning) loop(); }); } });
   $('photo').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) readPhoto(f); });
   $('startBtn').addEventListener('click', startCamera);

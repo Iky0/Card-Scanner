@@ -21,7 +21,7 @@ To update the site later, upload the changed files to the same repository again.
 
 - Hold one card inside the frame, or lay it flat on a table and hold the phone over it. Once the picture is still for a moment, the page snaps a full-size picture on its own (the screen flashes) and reads that. It keeps snapping every few seconds until it finds the card, and the frame turns pink when it does.
 - **Snap now** takes the picture straight away. **Use a photo** reads a picture from your camera roll or the camera app, which is the sharpest option.
-- Pick the game at the top if you know it. **Any game** checks Pokémon, Magic, Yu-Gi-Oh!, Lorcana and Riftbound. Pick **Lorcana**, **One Piece** or **Riftbound** for those cards, because their names sit in a different spot.
+- The game picker starts on **Auto** every time. Auto works out each card's game from its own text (set codes like `OGN • 270/298` or `LOB-EN005`, and words like HP, Weakness, Instant, ATK/DEF, Lorcana's ink, One Piece's DON!!), so you can scan a Pokémon card and then a Riftbound card without changing anything. The result shows the game it picked. Pick a game yourself only if Auto keeps getting it wrong; that choice lasts until you reload the page.
 - **Scan next card** goes on to the next card. **Not this card** shows other matches.
 - Type a name in the search box if a card won't scan.
 

@@ -73,6 +73,34 @@
     return out;
   }
 
+  // Which game a card is from, judged from all the text on it: printed codes plus the
+  // words each game prints in its frame. Returns { game, scores } where game is '' when unsure.
+  const SIGNS = {
+    pokemon: [/\bHP\s*\d{2,3}\b|\b\d{2,3}\s*HP\b/i, /\bweakness\b/i, /\bresistance\b/i, /\bretreat\b/i, /\bevolves\s+from\b/i, /\bstage\s*[12]\b/i, /\bbasic\b/i, /\bpok[eé]mon\b/i, /\btrainer\b/i, /\bsupporter\b/i, /\billus\b/i, /\bnintendo\b|\bgame\s*freak\b|\bcreatures\b/i, /\bex\s+rule\b|\brule\b.*\bprize\b/i],
+    mtg: [/\bcreature\s*[-—–]/i, /\b(instant|sorcery|enchantment|planeswalker)\b/i, /\blegendary\b/i, /\bartifact\b/i, /\bwizards\s+of\s+the\s+coast\b|\bwizards\b/i, /\b(flying|trample|haste|vigilance|deathtouch|lifelink|first\s+strike)\b/i, /\badd\s+\{?[wubrgc]\}?/i, /\btap\b.*\buntap\b|\bmana\b/i, /\b[A-Z0-9]{3}\s*[•·*]\s*EN\b/],
+    ygo: [/\bATK\s*\/?\s*\d|\bDEF\s*\/?\s*\d/i, /\[\s*(spell|trap)\s*card/i, /\b(effect|fusion|synchro|xyz|link|ritual|tuner)\s*\]/i, /\bkonami\b/i, /\b(spellcaster|warrior|dragon|fiend|machine|zombie|beast|fairy|aqua|pyro)\s*[\/\]]/i, /\b1st\s+edition\b/i, /\bsummon(ed)?\b/i, /\bgraveyard\b|\bGY\b/],
+    lorcana: [/\bdisney\b/i, /\blorcana\b/i, /\b(storyborn|dreamborn|floodborn)\b/i, /\bravensburger\b/i, /\blore\b/i, /\b(ink|inkwell|exert|quest|challenge)\b/i, /\b\d{1,3}\s*\/\s*\d{3}\s*[•·]\s*EN\s*[•·]\s*\d\b/],
+    onepiece: [/\bDON!*/, /\bcounter\b/i, /\bbandai\b/i, /\b(OP|ST|EB)\d{2}-\d{3}\b/, /\bstraw\s+hat\b|\bnavy\b|\bpirates?\b/i, /\bactivate\s*:\s*main\b|\bon\s+play\b|\bwhen\s+attacking\b/i, /\bleader\b/i],
+    digimon: [/\bdigimon\b/i, /\bdigivolve\b/i, /\b(BT|EX)\d{1,2}-\d{2,3}\b/, /\bDP\b/, /\bsecurity\b/i, /\bin-?training\b|\brookie\b|\bchampion\s+level\b/i],
+    riftbound: [/\briot\s+games\b|\briftbound\b/i, /\b(accelerate|deflect|ganking|hunt|tank|shield|assault|legion|reaction|action|hidden|deathknell|temporary|vision)\s*\]/i, /\bmight\b/i, /\bchannel\b.*\brune|\brunes?\b/i, /\bbattlefield\b/i, /\bshowdown\b/i, /\b(conquer|hold)\b/i, /\bunits?\b/i]
+  };
+  function detectGame(text, codes) {
+    codes = codes || extractCodes(text);
+    const t = String(text || '');
+    const scores = {};
+    for (const [g, list] of Object.entries(SIGNS)) scores[g] = list.reduce((n, re) => n + (re.test(t) ? 1 : 0), 0);
+    // Printed codes are the strongest signs.
+    if (codes.riftbound) scores.riftbound += 3;
+    if (codes.ygo) scores.ygo += 3;
+    if (codes.onepiece) scores.onepiece += 3;
+    if (codes.digimon) scores.digimon += 3;
+    if (codes.mtgSet) scores.mtg += 2;
+    const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+    const [g1, s1] = ranked[0], s2 = ranked[1][1];
+    const game = s1 >= 2 && s1 - s2 >= 2 ? g1 : '';
+    return { game, scores };
+  }
+
   function norm(s) {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   }
@@ -99,7 +127,7 @@
     return Math.max(full, head * 0.97);
   }
 
-  const api = { extractName, extractCodes, similarity, nameScore, fixDigits, norm, cleanLine };
+  const api = { extractName, extractCodes, detectGame, similarity, nameScore, fixDigits, norm, cleanLine };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CardParse = api;
 })(typeof window !== 'undefined' ? window : globalThis);
