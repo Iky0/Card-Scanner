@@ -73,6 +73,7 @@
       await openStream();
       $('startBox').hidden = true;
       setGuide('Loading the card reader…');
+      if (window.RiftboundLocal) RiftboundLocal.loadArt();
       await loadOCR();
       resume();
     } catch (e) {
@@ -239,8 +240,9 @@
     return data;
   }
 
-  // The card cut out of a still, or null when its edges can't be found (or it fills the still already).
-  function cardOnly(src) {
+  // Where the card sits in a still, as parts of it, or null when its edges can't be found
+  // (or it fills the still already).
+  function cardBox(src) {
     const F = window.CardFind;
     if (!F) return null;
     try {
@@ -255,22 +257,45 @@
       const r = F.find(g, s.width, s.height);
       if (!r) return null;
       const m = 0.01, x0 = Math.max(0, r.x - m), y0 = Math.max(0, r.y - m);
-      const w = Math.min(1 - x0, r.w + 2 * m), h = Math.min(1 - y0, r.h + 2 * m);
-      const c = document.createElement('canvas');
-      c.width = Math.round(src.width * w); c.height = Math.round(src.height * h);
-      c.getContext('2d').drawImage(src, src.width * x0, src.height * y0, src.width * w, src.height * h, 0, 0, c.width, c.height);
-      return c;
+      return { x: x0, y: y0, w: Math.min(1 - x0, r.w + 2 * m), h: Math.min(1 - y0, r.h + 2 * m) };
+    } catch { return null; }
+  }
+  function cropTo(src, b) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(src.width * b.w)); c.height = Math.max(1, Math.round(src.height * b.h));
+    c.getContext('2d').drawImage(src, src.width * b.x, src.height * b.y, src.width * b.w, src.height * b.h, 0, 0, c.width, c.height);
+    return c;
+  }
+  // 6 x 8 average colours of the card (red, green, blue for each cell), as tools/riftbound_art.py makes them.
+  function colourGrid(src) {
+    try {
+      const W = 60, H = 80, c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.imageSmoothingQuality = 'high';
+      x.drawImage(src, 0, 0, W, H);
+      const d = x.getImageData(0, 0, W, H).data, out = new Uint8Array(6 * 8 * 3);
+      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 6; gx++) {
+        const acc = [0, 0, 0];
+        for (let y = gy * 10; y < gy * 10 + 10; y++) for (let xx = gx * 10; xx < gx * 10 + 10; xx++) {
+          const i = (y * W + xx) * 4; acc[0] += d[i]; acc[1] += d[i + 1]; acc[2] += d[i + 2];
+        }
+        for (let ch = 0; ch < 3; ch++) out[(gy * 6 + gx) * 3 + ch] = Math.round(acc[ch] / 100);
+      }
+      return out;
     } catch { return null; }
   }
 
   // Read a still: the whole card for any text, then the strips where names and numbers sit.
   // whole = a photo where the card's position isn't known.
-  async function readStill(src, whole) {
+  async function readStill(src, whole, color) {
     const game = $('game').value;
     // Find the card's own edges and read from it alone, so the name bar and the number are
     // where the strips expect them even when the card is held smaller than the frame.
-    const card = cardOnly(src);
-    if (card) { src = card; whole = false; }
+    const box = cardBox(src);
+    if (box) { src = cropTo(src, box); if (color) color = cropTo(color, box); whole = false; }
+    // A tiny colour grid of the card, to tell printings with different art apart.
+    const sig = color && (box || !whole) ? colourGrid(color) : null;
     const all = await ocr(fit(src, whole ? 1800 : 1400), 3);
     let text = all.text || '';
     // On Auto, work out the game from the card's own text, fresh on every scan.
@@ -321,7 +346,7 @@
     const candidates = names.filter(n => n && n.length >= 3 && !seen.has(P.norm(n)) && seen.add(P.norm(n)));
     const codes = P.extractCodes(text);
     const detected = game === 'auto' ? P.detectGame(text, codes).game : '';
-    return { candidates, codes, text, lines: big, detected, focus, codeText };
+    return { candidates, codes, text, lines: big, detected, focus, codeText, sig };
   }
 
   // Look the card up by its printed code and by each name the reader found, then rank everything.
@@ -439,7 +464,7 @@
     guide.classList.add('busy'); setGuide('Got it, scanning…');
     const thumb = thumbOf(shot.color);
     let r;
-    try { r = await readStill(shot.gray, false); } catch (e) { shotDone(false); throw e; } finally { guide.classList.remove('busy'); lastSnap = Date.now(); }
+    try { r = await readStill(shot.gray, false, shot.color); } catch (e) { shotDone(false); throw e; } finally { guide.classList.remove('busy'); lastSnap = Date.now(); }
     const ok = await handleRead(r, manual, thumb);
     shotDone(!!ok);
     lastSnap = Date.now();
@@ -450,14 +475,16 @@
     requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
   }
 
-  async function handleRead({ candidates, codes, text = '', lines = [], detected = '', focus = [], codeText = '' }, manual, thumb) {
+  async function handleRead({ candidates, codes, text = '', lines = [], detected = '', focus = [], codeText = '', sig = null }, manual, thumb) {
     if (!scanning && !manual) return;
     const picked = $('game').value;
     // On Auto, use the game this card's text points to; if that finds nothing, try every game.
     const game = picked === 'auto' && detected ? detected : picked;
     // Riftbound: match against the full card list on the phone first.
     // Even when the text looked like another game, a Riftbound number that agrees with the name wins.
-    const rb = riftboundLocal(text, lines, codes, game) || (picked === 'auto' && game !== 'auto' && game !== 'riftbound' ? riftboundLocal(text, lines, codes, 'auto', true) : null);
+    // The Riftbound art grids (first scan only downloads them; don't wait long).
+    if (sig && window.RiftboundLocal && (game === 'riftbound' || picked === 'auto')) await Promise.race([RiftboundLocal.loadArt(), sleep(3000)]);
+    const rb = riftboundLocal(text, lines, codes, game, false, sig) || (picked === 'auto' && game !== 'auto' && game !== 'riftbound' ? riftboundLocal(text, lines, codes, 'auto', true, sig) : null);
     const GAME = { pokemon: 'Pokémon', mtg: 'Magic', ygo: 'Yu-Gi-Oh!', lorcana: 'Lorcana', riftbound: 'Riftbound', onepiece: 'One Piece', digimon: 'Digimon' };
     const looks = picked === 'auto' && detected ? ` · looks like ${GAME[detected] || detected}` : '';
     if (rb) {
@@ -576,10 +603,10 @@
 
   // Use the on-phone Riftbound list when the game is Riftbound, or on Auto when a Riftbound
   // number was read or the name fits a Riftbound card very well.
-  function riftboundLocal(text, lines, codes, game, codeOnly) {
+  function riftboundLocal(text, lines, codes, game, codeOnly, sig) {
     if (!window.RiftboundLocal || (game !== 'riftbound' && game !== 'auto')) return null;
-    const code = codes.riftbound ? { set: codes.riftbound.set, number: codes.riftbound.number, total: codes.riftbound.total } : null;
-    const r = RiftboundLocal.match({ text, lines, code });
+    const code = codes.riftbound ? { set: codes.riftbound.set, number: codes.riftbound.number, total: codes.riftbound.total, star: !!codes.riftbound.star } : null;
+    const r = RiftboundLocal.match({ text, lines, code, sig });
     if (!r.cards.length) return null;
     if (game === 'auto' && !(code && r.cards[0]._score >= 1) && (codeOnly || !(r.confident && r.score >= 0.88))) return null;
     return r;
@@ -638,7 +665,7 @@
       color.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       showShot(color);
       setGuide('Scanning your photo…');
-      const r = await readStill(c, true);
+      const r = await readStill(c, true, color);
       shotDone(!!(await handleRead(r, true, thumbOf(color))));
     } catch (e) {
       shotDone(false);

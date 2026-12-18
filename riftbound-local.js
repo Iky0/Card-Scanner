@@ -85,7 +85,7 @@
 
   function toCard(c, score) {
     const full = c.sub ? `${c.name}, ${c.sub}` : c.name;
-    const n = c.num.toUpperCase();
+    const n = c.num.replace(/-star$/i, '*').toUpperCase();
     return {
       game: 'Riftbound', name: full, set: (D.sets && D.sets[c.set]) || c.set.toUpperCase(), setCode: c.set.toUpperCase(),
       number: c.total ? `${n}/${c.total}` : n, rarity: { C: 'Common', U: 'Uncommon', R: 'Rare', E: 'Epic', S: 'Showcase' }[c.rar] || '',
@@ -99,7 +99,7 @@
 
   // text: everything OCR read on the card. lines: the tallest lines (likely the title).
   // code: the printed set code and number if one was read, like { set: 'OGN', number: '270', total: '298' }.
-  function match({ text, lines = [], code }) {
+  function match({ text, lines = [], code, sig }) {
     load();
     if (!cards) return { cards: [], confident: false };
     const all = flat(text);
@@ -112,8 +112,10 @@
     // The card the printed number points at, if it exists.
     let coded = null;
     if (code) {
-      const num = String(code.number).padStart(3, '0');
-      coded = cards.find(c => c.set === String(code.set).toLowerCase() && c.num === num) || null;
+      const num = String(code.number).padStart(3, '0'), set = String(code.set).toLowerCase();
+      // "228*/219" is the signed printing, listed as 228-star.
+      const nums = code.star ? [num + '-star', num] : [num];
+      for (const n of nums) if ((coded = cards.find(c => c.set === set && c.num === n))) break;
     }
     if (coded) {
       const e = scored.find(x => x.e.cards.includes(coded));
@@ -127,7 +129,8 @@
     const out = [];
     for (const { e, s } of scored.slice(0, 6)) {
       if (s < best.s - 0.2) break;
-      const c = pick(e.cards);
+      // No number to go by: for a card with several printings, the art in the snap picks one.
+      const c = (e === best.e && artPick(e.cards, sig, code)) || pick(e.cards);
       out.push(toCard(c, s + numAgree(code, c) * 0.1));
       if (e === best.e) out.push(...others(e, c));
     }
@@ -137,12 +140,62 @@
     return { cards: out.slice(0, 8), confident, score: best.s };
   }
 
+  // ---------- The art: a tiny colour grid of each printing, saved by a GitHub Action ----------
+  // riftbound-art.json holds, for every card with more than one printing, a 6x8 grid of its
+  // colours. The snap's own grid is compared with them to tell regular, alternate and
+  // overnumbered art apart when the small number can't be read.
+  let art = null, artLoading = null;
+  function loadArt(fetchFn) {
+    const f = fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    if (artLoading || !f) return artLoading;
+    artLoading = f('riftbound-art.json').then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || !d.sig) return null;
+      const out = new Map();
+      for (const [k, v] of Object.entries(d.sig)) out.set(k, normSig(decode(v)));
+      art = out;
+      return art;
+    }).catch(() => { artLoading = null; return null; });
+    return artLoading;
+  }
+  const decode = b64 => typeof atob === 'function'
+    ? Uint8Array.from(atob(b64), ch => ch.charCodeAt(0))
+    : Uint8Array.from(Buffer.from(b64, 'base64'));
+  // Each colour channel to mean 0 and spread 1, so lighting and white balance matter less.
+  function normSig(raw) {
+    const n = raw.length / 3, out = new Float32Array(raw.length);
+    for (let ch = 0; ch < 3; ch++) {
+      let m = 0; for (let i = 0; i < n; i++) m += raw[i * 3 + ch]; m /= n;
+      let v = 0; for (let i = 0; i < n; i++) v += (raw[i * 3 + ch] - m) ** 2;
+      const sd = Math.sqrt(v / n) || 1;
+      for (let i = 0; i < n; i++) out[i * 3 + ch] = (raw[i * 3 + ch] - m) / sd;
+    }
+    return out;
+  }
+  const sigDist = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
+  const artKey = c => String(c.img || '').slice(0, 12);
+
+  function artPick(list, sig, code) {
+    if (!art || !sig || list.length < 2) return null;
+    const s = normSig(sig);
+    const have = list.filter(c => art.has(artKey(c)));
+    if (have.length < 2) return null;
+    const ranked = have.map(c => ({ c, d: sigDist(s, art.get(artKey(c))) })).sort((a, b) => a.d - b.d);
+    const best = ranked[0];
+    // Printings with the same art (the signed one beside the plain overnumbered one) count as one.
+    const same = x => sigDist(art.get(artKey(x.c)), art.get(artKey(best.c))) < 0.25 || x.c.num.replace('-star', '') === best.c.num.replace('-star', '');
+    const rival = ranked.find(x => !same(x));
+    if (rival && best.d > rival.d * 0.8) return null;
+    // Between same-art printings, the signed one only when the star was read.
+    const twins = ranked.filter(same).map(x => x.c);
+    return twins.find(c => /-star$/.test(c.num) === !!(code && code.star)) || best.c;
+  }
+
   // Other printings of the same card (showcase, alternate art), for the "Not right?" list.
   function others(e, chosen) {
     return e.cards.filter(c => c !== chosen).slice(0, 5).map(c => toCard(c, 0.5));
   }
 
-  const api = { match, _fit: fit, _flat: flat };
+  const api = { match, loadArt, _fit: fit, _flat: flat, _normSig: normSig, _sigDist: sigDist };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RiftboundLocal = api;
 })(typeof window !== 'undefined' ? window : globalThis);

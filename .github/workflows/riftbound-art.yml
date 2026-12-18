@@ -1,0 +1,39 @@
+name: Update Riftbound art grids
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - riftbound-data.js
+      - tools/riftbound_art.py
+      - .github/workflows/riftbound-art.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: riftbound-art
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow
+      - name: Make the grids
+        run: python tools/riftbound_art.py
+      - name: Save them
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add riftbound-art.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Update Riftbound art grids"
+          git pull --rebase origin main
+          git push

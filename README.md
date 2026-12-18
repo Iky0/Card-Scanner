@@ -75,6 +75,7 @@ If your site lives somewhere other than iky0.github.io, also add a plain variabl
 - `lookup.js`: calls the card databases and builds the TCGplayer and eBay links.
 - `riftbound-data.js`: every Riftbound card's name, number and picture, so Riftbound cards match on the phone.
 - `riftbound-local.js`: finds the Riftbound card whose name and number best fit what the reader saw.
+- `riftbound-art.json`: a tiny colour grid of every Riftbound card with more than one printing, saved by `.github/workflows/riftbound-art.yml` (`tools/riftbound_art.py`). When the small number can't be read, the scanner compares the snapped card's colours with these to pick the regular, alternate-art or overnumbered printing. A star after the number ("228*/219") picks the signed printing.
 - `pokemon-data.js`: every English Pokémon card's name, set and number, from PokemonTCG/pokemon-tcg-data.
 - `card-names.js`: checks what the reader saw against each game's full list of card names, and for Pokémon against the number and set size too.
 - `names/`: name and code lists for Yu-Gi-Oh!, Lorcana, One Piece and Digimon, saved weekly by `.github/workflows/card-names.yml`. Magic's list comes from Scryfall.

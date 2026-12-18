@@ -57,8 +57,10 @@
       }
     }
     // Riftbound: "OGN • 011/298" (set, collector number, set size).
-    if ((m = t.match(/\b([A-Z]{3})\s*[•·*.\-+°]?\s*([0-9OIlSBZ]{3})[a-z*]?\s*\/\s*([0-9OIlSBZ]{2,3})\b/))) {
-      out.riftbound = { set: m[1].toLowerCase(), number: fixDigits(m[2]), total: fixDigits(m[3]) };
+    // A star after the number ("228*/219") marks the signed printing; OCR turns the star into x, +, # and the like.
+    if ((m = t.match(/\b([A-Z]{3})\s*[•·*.\-+°]?\s*([0-9OIlSBZ]{3})\s?([a-z*✱★☆+#°^'"]?)\s*\/\s*([0-9OIlSBZ]{2,3})\b/))) {
+      out.riftbound = { set: m[1].toLowerCase(), number: fixDigits(m[2]), total: fixDigits(m[4]) };
+      if (/[*✱★☆x+#°^'"]/.test(m[3])) out.riftbound.star = true;
     }
     // "OGN - 202/298" also looks like a Yu-Gi-Oh code; the "/total" settles it.
     if (out.riftbound && out.ygo && out.ygo.startsWith(out.riftbound.set.toUpperCase() + '-')) delete out.ygo;
