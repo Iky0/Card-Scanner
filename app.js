@@ -550,7 +550,7 @@
 
   // ---------- Riftbound prices (saved daily into riftbound-prices.json by a GitHub Action) ----------
   let rbIndex = null;
-  const numKey = v => String(v || '').split('/')[0].toLowerCase().replace(/\*/g, 'star').replace(/[^a-z0-9]/g, '').replace(/(^|[a-z])0+(\d)/g, '$1$2');
+  const numKey = v => (/^[a-z]{1,3}\d+\s*\/\s*\d+$/i.test(String(v || '').trim()) ? String(v).replace('/', '') : String(v || '').split('/')[0]).toLowerCase().replace(/\*/g, 'star').replace(/[^a-z0-9]/g, '').replace(/(^|[a-z])0+(\d)/g, '$1$2');
   const flatName = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
   function rbPrices() {
     if (!rbIndex) rbIndex = fetch('riftbound-prices.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => {
