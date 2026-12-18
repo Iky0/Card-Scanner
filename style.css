@@ -115,3 +115,6 @@ h2{margin:0;font-size:11px;font-weight:600;letter-spacing:.18em;text-transform:u
 
 @media(prefers-reduced-motion:reduce){*{transition:none!important}#shot.scanning .scanline{animation:none;top:41%}}
 .price .askClaude{color:var(--gold);text-decoration:none;font-weight:500}
+#updateBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);z-index:20;display:flex;align-items:center;gap:10px;padding:6px 6px 6px 16px;max-width:calc(100% - 24px);background:rgba(11,11,12,.94);border:1px solid var(--gold);border-radius:99px;box-shadow:0 6px 24px rgba(0,0,0,.5);font-size:14px;font-weight:500;color:var(--ink)}
+#updateBar .btn{min-height:38px;padding:6px 16px;border-radius:99px;font-size:14px}
+#updateBar .link{min-height:38px;padding:6px 8px}

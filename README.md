@@ -105,3 +105,9 @@ Every card you scan goes into **My cards** with a count. Scan the same card agai
 `.github/workflows/riftbound-prices.yml` runs `tools/update_riftbound_prices.mjs` a few times a day. It downloads Riftbound prices from TCGCSV, which copies TCGplayer's prices once a day, and saves them in `riftbound-prices.json`. The site reads that file, so it needs no key and never calls TCGCSV from your phone. You can run it by hand from the repo's **Actions** tab.
 
 Graded prices from eBay still need an eBay key, so the eBay buttons open searches instead.
+
+## Update pop-up
+
+Open copies of the site check `version.json` when they open, when you come back to them, and every 5 minutes. When it differs from the version the page was built with, an **Update ready** banner offers **Refresh**, which fetches every file again past the browser's cache and reloads. My cards and recent scans are kept in the phone's storage, so they survive it.
+
+After changing the site's code, run `python3 tools/bump_version.py` before pushing. It stamps a new version into `version.json` and `update.js`. Price and name-list updates from the Actions don't change the version, so they don't show the banner.
